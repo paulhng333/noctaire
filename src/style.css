@@ -612,3 +612,79 @@ textarea:focus { outline: none; border-color: var(--accent); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+/* ============================================================ live board recognition */
+:root { --det: #57d3c7; --det-soft: rgba(87, 211, 199, 0.14); }
+.mode-live { display: inline-flex; align-items: center; gap: 6px; }
+.live-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); transition: background 0.2s; }
+.mode-live[aria-pressed='true'] .live-dot { background: var(--det); }
+body.live-on .live-dot { background: #ff5d5d; box-shadow: 0 0 0 3px rgba(255, 93, 93, 0.22); animation: pulse 1.6s ease-in-out infinite; }
+@keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(255, 93, 93, 0.05); } }
+.mode-seg button[data-mode='live'][aria-pressed='true'] { color: var(--det); }
+
+.live-card { border-color: rgba(87, 211, 199, 0.22); }
+.live-pill {
+  font-size: 12px; font-weight: 650; padding: 3px 10px; border-radius: 99px;
+  background: rgba(255, 255, 255, 0.07); color: var(--muted); white-space: nowrap;
+}
+.live-pill[data-s='tracking'] { background: var(--det-soft); color: var(--det); }
+.live-pill[data-s='searching'], .live-pill[data-s='reading'], .live-pill[data-s='starting'], .live-pill[data-s='uncertain'] { background: rgba(242, 182, 48, 0.14); color: #f2c25a; }
+.live-pill[data-s='confirm'] { background: rgba(120, 160, 255, 0.16); color: #9db8ff; }
+.live-pill[data-s='desync'] { background: rgba(226, 120, 106, 0.16); color: var(--danger); }
+.live-intro { margin: 0 0 8px; color: #d4d5d8; font-size: 14.5px; }
+.live-points { margin: 0 0 12px; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
+.live-points li { margin: 3px 0; }
+.ack { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; color: #d4d5d8; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); margin-bottom: 10px; cursor: pointer; }
+.ack input { margin-top: 3px; accent-color: var(--det); width: 16px; height: 16px; flex: none; }
+.live-unsupported { padding: 10px 12px; border-radius: 10px; background: rgba(242, 182, 48, 0.08); border: 1px solid rgba(242, 182, 48, 0.25); color: #ead9b0; font-size: 13.5px; margin-bottom: 10px; }
+.live-off-msg { color: var(--muted); font-size: 13px; min-height: 0; margin-top: 8px; }
+.live-off-msg:empty { display: none; }
+.live-alt { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 12px; font-size: 13.5px; color: var(--muted); }
+.live-tip { margin: 10px 0 0; }
+.live-preview { position: relative; border-radius: 10px; overflow: hidden; background: #000; border: 1px solid var(--line-2); touch-action: none; }
+.live-preview canvas { display: block; width: 100%; height: auto; min-height: 120px; cursor: crosshair; }
+.live-sel { position: absolute; border: 2px dashed var(--det); background: rgba(87, 211, 199, 0.12); pointer-events: none; }
+.live-rec { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.6); color: #fff; }
+.live-rec span { width: 6px; height: 6px; border-radius: 50%; background: #ff5d5d; }
+.live-hint { margin: 6px 0 10px; }
+.live-meter { display: flex; justify-content: space-between; align-items: baseline; }
+.live-conf-val { font-weight: 650; font-variant-numeric: tabular-nums; }
+.live-conf { height: 6px; border-radius: 6px; background: var(--surface-3); overflow: hidden; margin: 6px 0 10px; }
+.live-conf-bar { height: 100%; width: 0; background: var(--det); transition: width 0.4s var(--ease), background 0.3s; }
+.live-conf-bar[data-level='mid'] { background: #f2c25a; }
+.live-conf-bar[data-level='lo'] { background: var(--danger); }
+.live-msg { font-size: 13.5px; color: #d4d5d8; min-height: 20px; margin-bottom: 10px; }
+.live-sub { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-bottom: 6px; }
+.det-legend, .sug-legend { display: inline-flex; align-items: center; gap: 6px; }
+.det-dot, .sug-dot { width: 9px; height: 9px; border-radius: 3px; background: var(--det); flex: none; }
+.sug-dot { background: var(--arrow); border-radius: 50%; }
+.live-moves { list-style: none; margin: 0 0 12px; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.live-moves li { display: grid; grid-template-columns: 14px 1fr auto auto; align-items: center; gap: 8px; padding: 5px 8px; border-radius: 8px; font-size: 13.5px; }
+.live-moves li:first-child { background: var(--det-soft); }
+.det-san { font-weight: 650; color: var(--det); }
+.det-side, .det-time { color: var(--faint); font-size: 12px; font-variant-numeric: tabular-nums; }
+.det-empty { color: var(--faint); display: block !important; }
+.live-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.live-actions #live-stop { grid-column: 1 / -1; }
+.btn-danger { background: rgba(226, 120, 106, 0.14); color: #ff9c8f; border: 1px solid rgba(226, 120, 106, 0.4); }
+.btn-danger:hover { background: rgba(226, 120, 106, 0.24); }
+.live-fps { text-align: right; margin-top: 6px; }
+.hm.det { box-shadow: inset 2px 0 0 var(--det); }
+.hm.det:not(.cur) { color: #bfeee9; }
+.hl-last.det { background: rgba(87, 211, 199, 0.42); }
+.ed-live { background: rgba(120, 160, 255, 0.08); border: 1px solid rgba(120, 160, 255, 0.3); border-radius: 10px; padding: 10px 12px; font-size: 13.5px; color: #d8e2ff; margin-bottom: 10px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
+.ed-sq.unc { box-shadow: inset 0 0 0 3px #ff8a3d; }
+.unc-sample { display: inline-block; width: 12px; height: 12px; border-radius: 3px; box-shadow: inset 0 0 0 2px #ff8a3d; vertical-align: -1px; }
+.import-shot { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; }
+@media (max-width: 560px) { .hide-sm { display: none !important; } }
+
+/* three modes + tools don't leave room for the wordmark on phones: keep the moon logo */
+@media (max-width: 440px) {
+  .wordmark { display: none; }
+}
+@media (max-width: 359px) {
+  .topbar { gap: 4px; padding: 0 6px; }
+  .mode-seg button { padding: 6px 8px; font-size: 13px; }
+  .tb { min-width: 34px; padding: 0 2px; }
+  .tb-sep { margin: 0; }
+}

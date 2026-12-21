@@ -36,6 +36,7 @@ export class Board {
   private selected: Square | null = null;
   private dests: Square[] = [];
   private lastMove: [Square, Square] | null = null;
+  private lastDetected = false;
   private check: Square | null = null;
   private mated = false;
   private arrows: Arrow[] = [];
@@ -170,8 +171,9 @@ export class Board {
     this.deselect();
   }
 
-  setLastMove(m: [Square, Square] | null) {
+  setLastMove(m: [Square, Square] | null, detected = false) {
     this.lastMove = m;
+    this.lastDetected = detected;
     this.renderHl();
   }
 
@@ -338,7 +340,7 @@ export class Board {
 
   private renderHl() {
     let h = '';
-    if (this.lastMove) h += this.sqDiv(this.lastMove[0], 'hl-last') + this.sqDiv(this.lastMove[1], 'hl-last');
+    if (this.lastMove) { const c = this.lastDetected ? 'hl-last det' : 'hl-last'; h += this.sqDiv(this.lastMove[0], c) + this.sqDiv(this.lastMove[1], c); }
     if (this.check) h += this.sqDiv(this.check, this.mated ? 'hl-check mate' : 'hl-check');
     if (this.selected) h += this.sqDiv(this.selected, 'hl-sel');
     for (const d of this.dests) h += this.sqDiv(d, this.pieces.has(d) ? 'hl-cap' : 'hl-dot');

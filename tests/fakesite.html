@@ -1,0 +1,124 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>FakeChessSite</title>
+<style>
+  body { margin: 0; font: 14px/1.4 system-ui, sans-serif; background: var(--page, #302e2b); color: #ddd; }
+  header { height: 48px; background: #262421; display: flex; align-items: center; padding: 0 16px; gap: 16px; }
+  header b { color: #fff; }
+  nav { position: absolute; left: 0; top: 48px; width: 150px; bottom: 0; background: #262421; padding: 12px; }
+  nav div { padding: 6px 0; border-bottom: 1px solid #3a3835; }
+  #board { position: absolute; }
+  .sq { position: absolute; }
+  .pc { position: absolute; background-size: 100% 100%; transition: transform var(--anim, 220ms) ease; will-change: transform; }
+  .co { position: absolute; font-weight: 700; font-size: calc(var(--s) * 0.17px); pointer-events: none; }
+  aside { position: absolute; top: 60px; width: 260px; background: #262421; border-radius: 6px; padding: 12px; }
+  aside table { border-collapse: collapse; width: 100%; }
+  aside td { border: 1px solid #444; padding: 4px; text-align: center; }
+  .cal td:nth-child(odd) { background: #454240; }
+  .hl { position: absolute; }
+  .dot { position: absolute; border-radius: 50%; background: rgba(0,0,0,.14); }
+</style>
+</head>
+<body>
+<header><b>FakeChess</b><span>Play</span><span>Puzzles</span><span>Learn</span><span>Watch</span></header>
+<nav><div>Home</div><div>Games</div><div>Friends</div><div>Settings</div></nav>
+<div id="board"></div>
+<aside id="side">
+  <div><b>Opponent</b> (1500)</div>
+  <div style="margin:8px 0">Moves</div>
+  <div id="moves" style="height:120px;overflow:auto;font-family:monospace"></div>
+  <div style="margin:8px 0">Calendar</div>
+  <table class="cal"><tr><td>1</td><td>2</td><td>3</td><td>4</td><td>5</td><td>6</td><td>7</td></tr><tr><td>8</td><td>9</td><td>10</td><td>11</td><td>12</td><td>13</td><td>14</td></tr><tr><td>15</td><td>16</td><td>17</td><td>18</td><td>19</td><td>20</td><td>21</td></tr></table>
+</aside>
+<script type="module">
+import { Chess } from 'chess.js';
+const q = new URLSearchParams(location.search);
+const P = {
+  set: q.get('set') || 'cburnett',
+  light: '#' + (q.get('light') || 'ebecd0'),
+  dark: '#' + (q.get('dark') || '779556'),
+  hl: q.get('hl') || 'rgba(255,255,51,.5)',
+  size: +(q.get('size') || 560),
+  left: +(q.get('left') || 180),
+  top: +(q.get('top') || 70),
+  flip: q.get('flip') === '1',
+  coords: q.get('coords') || 'inside',
+  fen: q.get('fen') || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+  border: +(q.get('border') || 0),
+  dots: q.get('dots') === '1',
+};
+const base = P.set === 'cburnett' ? '/pieces/cburnett/' : ['merida', 'chessnut', 'mpchess'].includes(P.set) ? `/pieces/ref/${P.set}/` : `/tests/sets/${P.set}/`;
+const s = P.size / 8;
+const el = document.getElementById('board');
+Object.assign(el.style, { left: P.left + 'px', top: P.top + 'px', width: P.size + 'px', height: P.size + 'px', border: P.border ? `${P.border}px solid #5c4a32` : '' });
+el.style.setProperty('--s', s);
+document.getElementById('side').style.left = P.left + P.size + 2 * P.border + 24 + 'px';
+const game = new Chess(P.fen);
+let last = null;
+const xy = (sq) => { const f = sq.charCodeAt(0) - 97, r = +sq[1] - 1; return P.flip ? [7 - f, r] : [f, 7 - r]; };
+function drawSquares() {
+  let h = '';
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++) {
+    h += `<div class="sq" style="left:${x * s}px;top:${y * s}px;width:${s}px;height:${s}px;background:${(x + y) % 2 ? P.dark : P.light}"></div>`;
+  }
+  if (P.coords === 'inside') {
+    for (let i = 0; i < 8; i++) {
+      const file = 'abcdefgh'[P.flip ? 7 - i : i], rank = P.flip ? i + 1 : 8 - i;
+      h += `<div class="co" style="left:${i * s + s * 0.78}px;top:${7 * s + s * 0.76}px;color:${i % 2 ? P.light : P.dark}">${file}</div>`;
+      h += `<div class="co" style="left:${s * 0.05}px;top:${i * s + s * 0.03}px;color:${i % 2 ? P.light : P.dark}">${rank}</div>`;
+    }
+  }
+  h += '<div id="hls"></div><div id="pcs"></div>';
+  el.innerHTML = h;
+}
+const pieceEls = new Map();
+const ANIM = +(q.get('anim') || 220);
+el.style.setProperty('--anim', ANIM + 'ms');
+function drawHighlights() {
+  const hls = document.getElementById('hls');
+  let h = last ? [last.from, last.to].map((sq) => { const [x, y] = xy(sq); return `<div class="hl" style="left:${x * s}px;top:${y * s}px;width:${s}px;height:${s}px;background:${P.hl}"></div>`; }).join('') : '';
+  if (P.dots && last) for (const sq of ['d5', 'e5', 'c4']) if (!game.get(sq)) { const [x, y] = xy(sq); h += `<div class="dot" style="left:${x * s + s * 0.35}px;top:${y * s + s * 0.35}px;width:${s * 0.3}px;height:${s * 0.3}px"></div>`; }
+  hls.innerHTML = h;
+}
+function fullRender() {
+  const pcs = document.getElementById('pcs');
+  pcs.innerHTML = '';
+  pieceEls.clear();
+  for (const row of game.board()) for (const p of row) if (p) {
+    const e = document.createElement('div');
+    e.className = 'pc';
+    const c = p.color + p.type.toUpperCase();
+    e.style.backgroundImage = `url(${base}${c}.svg)`;
+    Object.assign(e.style, { width: s + 'px', height: s + 'px', transition: 'none' });
+    const [x, y] = xy(p.square);
+    e.style.transform = `translate(${x * s}px, ${y * s}px)`;
+    pcs.appendChild(e);
+    pieceEls.set(p.square, e);
+    requestAnimationFrame(() => (e.style.transition = ''));
+  }
+  drawHighlights();
+  document.getElementById('moves').textContent = game.history().join(' ');
+}
+function render(anim) {
+  if (!anim || !last) return fullRender();
+  const e = pieceEls.get(last.from);
+  if (pieceEls.has(last.to)) pieceEls.get(last.to).remove();
+  if (e) { const [x, y] = xy(last.to); e.style.transform = `translate(${x * s}px, ${y * s}px)`; }
+  drawHighlights();
+  setTimeout(fullRender, ANIM + 40);
+}
+drawSquares();
+render(false);
+window.site = {
+  move(uci) { const m = game.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci[4] }); last = m; render(true); return m.san; },
+  load(fen) { game.load(fen); last = null; pieceEls.forEach((e) => e.remove()); pieceEls.clear(); render(false); },
+  undo() { game.undo(); last = null; pieceEls.forEach((e) => e.remove()); pieceEls.clear(); render(false); },
+  fen: () => game.fen(),
+  setBoard(left, top, size) { P.left = left; P.top = top; if (size) P.size = size; location.search = new URLSearchParams({ ...Object.fromEntries(q), left, top, size: P.size, fen: game.fen() }).toString(); },
+};
+window.ready = true;
+</script>
+</body>
+</html>

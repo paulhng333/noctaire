@@ -5,6 +5,7 @@ import { Chess, validateFen, type Color, type Move, type PieceSymbol, type Squar
 import { Board, type Arrow } from './board';
 import { Engine, type PvLine, type SearchInfo } from './engine';
 import { icons } from './icons';
+import { LiveRecognizer, screenCaptureSupport, type Cell } from './live';
 
 // ---------------------------------------------------------------- constants
 const BASE = import.meta.env.BASE_URL;
@@ -23,7 +24,7 @@ export const THEMES = [
   { id: 'rosewood', name: 'Rosewood' },
 ];
 
-type Mode = 'analyze' | 'play';
+type Mode = 'analyze' | 'play' | 'live';
 interface Settings {
   theme: string;
   depth: number;
@@ -60,6 +61,7 @@ const store = {
 
 const settings: Settings = { ...DEFAULTS, ...(store.get<Partial<Settings>>('settings') ?? {}) };
 if (!DEPTHS.includes(settings.depth)) settings.depth = DEFAULTS.depth;
+if (!['analyze', 'play', 'live'].includes(settings.mode)) settings.mode = 'analyze';
 const saveSettings = () => store.set('settings', settings);
 
 // ---------------------------------------------------------------- dom helpers
@@ -195,24 +197,28 @@ async function userMove(from: Square, to: Square) {
   applyMove({ from, to, promotion });
 }
 
-function applyMove(m: { from: Square; to: Square; promotion?: PieceSymbol }) {
+const detectedMoves = new WeakSet<Move>();
+
+function applyMove(m: { from: Square; to: Square; promotion?: PieceSymbol }, detected = false): Move | null {
   let mv: Move;
   try {
     mv = game.move(m);
   } catch {
-    return false;
+    return null;
   }
   if (ply < line.length && line[ply].lan === mv.lan) {
+    mv = line[ply];
     ply++;
   } else {
     line = line.slice(0, ply);
     line.push(mv);
     ply++;
   }
+  if (detected) detectedMoves.add(mv);
   extraDepth = 0;
   persistGame();
   refresh(true);
-  return true;
+  return mv;
 }
 
 // ---------------------------------------------------------------- main refresh
@@ -221,7 +227,7 @@ function refresh(animate = true) {
   board.setOrientation(settings.side);
   board.setPosition(game.board(), animate);
   const last = ply > 0 ? line[ply - 1] : null;
-  board.setLastMove(last ? [last.from, last.to] : null);
+  board.setLastMove(last ? [last.from, last.to] : null, !!last && detectedMoves.has(last));
   board.setCheck(game.inCheck() ? kingSquare(game, game.turn()) : null, game.isCheckmate());
   board.setArrows([]);
   renderHistory();
@@ -537,7 +543,8 @@ function renderHistory() {
   let white = parts[1] === 'w';
   for (; i < line.length; i++) {
     if (white) h += `<span class="hn">${n}</span>`;
-    h += `<button class="hm ${i + 1 === ply ? 'cur' : ''} ${i + 1 > ply ? 'future' : ''}" data-ply="${i + 1}">${esc(line[i].san)}</button>`;
+    const det = detectedMoves.has(line[i]);
+    h += `<button class="hm ${i + 1 === ply ? 'cur' : ''} ${i + 1 > ply ? 'future' : ''} ${det ? 'det' : ''}" data-ply="${i + 1}" ${det ? 'title="Detected from your screen"' : ''}>${esc(line[i].san)}</button>`;
     if (!white) n++;
     white = !white;
   }
@@ -573,6 +580,7 @@ function renderSettingsUi() {
     if (el) el.checked = settings[k];
   }
   $('#play-card').hidden = settings.mode !== 'play';
+  $('#live-card').hidden = settings.mode !== 'live';
   const elo = $<HTMLInputElement>('#opt-elo');
   elo.value = String(settings.elo);
   $('#elo-value').textContent = settings.elo >= +elo.max ? 'Maximum' : String(settings.elo);
@@ -636,6 +644,7 @@ function setSide(c: Color) {
 
 function setMode(m: Mode) {
   if (settings.mode === m) return;
+  if (settings.mode === 'live' && live.running) live.stop();
   settings.mode = m;
   saveSettings();
   renderSettingsUi();
@@ -806,6 +815,7 @@ const ed = {
   cells: [] as EdPiece[], // index 0 = a8 ... 63 = h1
   brush: 'wP' as string,
   turn: 'w' as Color,
+  live: null as null | { done: (r: { fen: string; rotated: boolean } | null) => void; uncertain: Set<number>; rotated: boolean },
 };
 const PAL = ['wK', 'wQ', 'wR', 'wB', 'wN', 'wP', 'bK', 'bQ', 'bR', 'bB', 'bN', 'bP', 'x'];
 
@@ -862,7 +872,7 @@ function edRender() {
     const r = Math.floor(i / 8), f = i % 8;
     const p = ed.cells[i];
     const light = (r + f) % 2 === 0;
-    h += `<button class="ed-sq ${light ? 'l' : 'd'}" data-i="${i}" aria-label="${'abcdefgh'[f]}${8 - r}">${p ? `<span style="background-image:url(${PIECES}${p.color}${p.type.toUpperCase()}.svg)"></span>` : ''}</button>`;
+    h += `<button class="ed-sq ${light ? 'l' : 'd'} ${ed.live?.uncertain.has(i) ? 'unc' : ''}" data-i="${i}" aria-label="${'abcdefgh'[f]}${8 - r}">${p ? `<span style="background-image:url(${PIECES}${p.color}${p.type.toUpperCase()}.svg)"></span>` : ''}</button>`;
   }
   grid.innerHTML = h;
   $('#ed-palette').innerHTML = PAL.map(
@@ -872,6 +882,9 @@ function edRender() {
   const err = edCheck();
   $('#ed-error').textContent = err ?? '';
   $<HTMLButtonElement>('#ed-apply').disabled = !!err;
+  $('#ed-live').hidden = !ed.live;
+  $('#ed-apply').textContent = ed.live ? 'Confirm position & track' : 'Analyze this position';
+  $('#ed-unc-count').textContent = ed.live ? String(ed.live.uncertain.size) : '';
 }
 
 $('#ed-board').addEventListener('click', (e) => {
@@ -879,6 +892,7 @@ $('#ed-board').addEventListener('click', (e) => {
   if (!b) return;
   const i = +b.dataset.i!;
   const cur = ed.cells[i];
+  ed.live?.uncertain.delete(i);
   if (ed.brush === 'x') ed.cells[i] = null;
   else {
     const want = { color: ed.brush[0] as Color, type: ed.brush[1].toLowerCase() as PieceSymbol };
@@ -902,11 +916,33 @@ $('#ed-start').onclick = () => { edLoad(START); edRender(); };
 $('#ed-clear').onclick = () => { ed.cells = Array(64).fill(null); edRender(); };
 $('#ed-apply').onclick = () => {
   if (edCheck()) return;
+  if (ed.live) {
+    const l = ed.live;
+    ed.live = null;
+    ($('#dlg-setup') as HTMLDialogElement).close();
+    l.done({ fen: edFen(), rotated: l.rotated });
+    return;
+  }
   newGame(edFen());
   ($('#dlg-setup') as HTMLDialogElement).close();
   toast('Position loaded');
 };
+$('#ed-rotate').onclick = () => {
+  if (!ed.live) return;
+  ed.cells.reverse();
+  ed.live.uncertain = new Set([...ed.live.uncertain].map((j) => 63 - j));
+  ed.live.rotated = !ed.live.rotated;
+  edRender();
+};
+($('#dlg-setup') as HTMLDialogElement).addEventListener('close', () => {
+  if (ed.live) {
+    const l = ed.live;
+    ed.live = null;
+    l.done(null);
+  }
+});
 $('#btn-setup').onclick = () => {
+  ed.live = null;
   edLoad(game.fen());
   edRender();
   $<HTMLTextAreaElement>('#import-text').value = '';
@@ -946,6 +982,186 @@ document.querySelectorAll<HTMLElement>('[data-tab]').forEach((b) =>
   }),
 );
 
+// ---------------------------------------------------------------- live board recognition
+function openTab(id: string) {
+  document.querySelectorAll<HTMLElement>('[data-tab]').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.tab === id)));
+  document.querySelectorAll<HTMLElement>('[data-pane]').forEach((p) => (p.hidden = p.dataset.pane !== id));
+}
+
+const live = new LiveRecognizer(
+  {
+    base: BASE,
+    game: () => replay(line.length),
+    lastMoveDetected: () => line.length > 0 && detectedMoves.has(line[line.length - 1]),
+    applyDetected(moves) {
+      if (ply !== line.length) {
+        ply = line.length;
+        game = replay(ply);
+      }
+      for (const m of moves) applyMove(m, true);
+    },
+    undoLast() {
+      if (!line.length) return;
+      line = line.slice(0, -1);
+      ply = Math.min(ply, line.length);
+      game = replay(ply);
+      persistGame();
+      refresh(true);
+    },
+    startFrom(fen, orientation) {
+      settings.side = orientation;
+      saveSettings();
+      renderSettingsUi();
+      if (fen) newGame(fen);
+      else refresh(false);
+    },
+    confirm(cells: Cell[], turn, uncertain, done) {
+      ed.cells = cells.map((c) => (c ? { ...c } : null));
+      ed.turn = turn;
+      ed.live = { done, uncertain: new Set(uncertain), rotated: false };
+      edRender();
+      openTab('editor');
+      const d = $('#dlg-setup') as HTMLDialogElement;
+      if (!d.open) openDialog('dlg-setup');
+    },
+    askPromotion: (to, color) => board.askPromotion(to, color),
+    onStatus: () => renderLive(),
+  },
+  $('#live-canvas') as HTMLCanvasElement,
+);
+
+const LIVE_LABEL: Record<string, string> = {
+  off: 'Off', starting: 'Starting', searching: 'Searching', reading: 'Reading', confirm: 'Check position',
+  tracking: 'Tracking', uncertain: 'Uncertain', desync: 'Out of sync',
+};
+let liveRenderKey = '';
+function renderLive() {
+  const st = live.status;
+  const on = live.running;
+  $('#live-off').hidden = on;
+  $('#live-on').hidden = !on;
+  const pill = $('#live-pill');
+  pill.dataset.s = st;
+  pill.textContent = LIVE_LABEL[st] ?? st;
+  $('#live-msg').textContent = live.message;
+  $('#live-off-msg').textContent = !on ? live.message : '';
+  const pct = Math.round(live.confidence * 100);
+  $('#live-conf-bar').style.width = (on && live.rect ? pct : 0) + '%';
+  $('#live-conf-val').textContent = on && live.rect ? pct + '%' : '—';
+  $('#live-conf-bar').dataset.level = pct >= 85 ? 'hi' : pct >= 65 ? 'mid' : 'lo';
+  $('#live-fps').textContent = on ? `${live.fps.toFixed(1)} fps` : '';
+  const mk = live.detected.map((d) => d.san + d.at).join();
+  if (mk !== liveRenderKey) {
+    liveRenderKey = mk;
+    $('#live-moves').innerHTML = live.detected.length
+      ? live.detected
+          .slice(0, 6)
+          .map((d) => `<li><span class="det-dot"></span><span class="det-san">${esc(d.san)}</span><span class="det-side">${SIDE[d.color]}</span><span class="det-time">${new Date(d.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}</span></li>`)
+          .join('')
+      : '<li class="det-empty">No moves detected yet.</li>';
+  }
+  $<HTMLButtonElement>('#live-resync').disabled = !live.rect;
+  document.body.classList.toggle('live-on', on);
+}
+
+function initLiveSupport() {
+  const sup = screenCaptureSupport();
+  const startBtn = $<HTMLButtonElement>('#live-start');
+  const ack = $<HTMLInputElement>('#live-ack');
+  ack.checked = !!store.get<boolean>('live-ack');
+  if (!sup.ok) {
+    startBtn.hidden = true;
+    $('#live-ack-row').hidden = true;
+    const u = $('#live-unsupported');
+    u.hidden = false;
+    u.textContent = sup.reason;
+  }
+  const sync = () => (startBtn.disabled = !ack.checked);
+  sync();
+  ack.addEventListener('change', () => {
+    store.set('live-ack', ack.checked);
+    sync();
+  });
+  startBtn.onclick = () => {
+    if (!ack.checked) return;
+    void live.start();
+  };
+}
+initLiveSupport();
+$('#live-stop').onclick = () => live.stop();
+$('#live-redetect').onclick = () => live.redetect();
+$('#live-resync').onclick = () => live.resync();
+
+// manual board selection by dragging on the preview
+{
+  const cv = $('#live-canvas') as HTMLCanvasElement;
+  const sel = $('#live-sel');
+  let s: { x: number; y: number } | null = null;
+  const pos = (e: PointerEvent) => {
+    const r = cv.getBoundingClientRect();
+    return { x: Math.max(0, Math.min(r.width, e.clientX - r.left)), y: Math.max(0, Math.min(r.height, e.clientY - r.top)) };
+  };
+  cv.addEventListener('pointerdown', (e) => {
+    s = pos(e);
+    cv.setPointerCapture(e.pointerId);
+    sel.hidden = false;
+    Object.assign(sel.style, { left: s.x + 'px', top: s.y + 'px', width: '0px', height: '0px' });
+  });
+  cv.addEventListener('pointermove', (e) => {
+    if (!s) return;
+    const p = pos(e);
+    const size = Math.max(Math.abs(p.x - s.x), Math.abs(p.y - s.y));
+    Object.assign(sel.style, { left: Math.min(s.x, p.x) + 'px', top: Math.min(s.y, p.y) + 'px', width: size + 'px', height: size + 'px' });
+  });
+  cv.addEventListener('pointerup', (e) => {
+    if (!s) return;
+    const p = pos(e);
+    const size = Math.max(Math.abs(p.x - s.x), Math.abs(p.y - s.y));
+    const x = Math.min(s.x, p.x), y = Math.min(s.y, p.y);
+    s = null;
+    sel.hidden = true;
+    if (size < 24) return;
+    const k = cv.width / cv.getBoundingClientRect().width / Math.min(2, window.devicePixelRatio || 1);
+    live.selectRegion(x * k, y * k, size * k, size * k);
+  });
+}
+
+async function readScreenshot(file: Blob) {
+  try {
+    const bmp = await createImageBitmap(file);
+    const err = await live.readImage(bmp);
+    bmp.close();
+    if (err) toast(err);
+    renderLive();
+    if (err) {
+      $('#live-off-msg').textContent = err;
+      const ie = document.getElementById('import-error');
+      if (ie && ($('#dlg-setup') as HTMLDialogElement).open) ie.textContent = err;
+    }
+  } catch {
+    toast('That image could not be opened.');
+  }
+}
+for (const id of ['#live-file', '#import-file']) {
+  const inp = $<HTMLInputElement>(id);
+  inp.addEventListener('change', () => {
+    const f = inp.files?.[0];
+    inp.value = '';
+    if (f) void readScreenshot(f);
+  });
+}
+document.addEventListener('paste', (e) => {
+  if ((e.target as HTMLElement).closest('textarea, input')) return;
+  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith('image/'));
+  const f = item?.getAsFile();
+  if (f && (settings.mode === 'live' || ($('#dlg-setup') as HTMLDialogElement).open)) {
+    e.preventDefault();
+    void readScreenshot(f);
+  }
+});
+window.addEventListener('pagehide', () => live.running && live.stop());
+renderLive();
+
 // ---------------------------------------------------------------- boot
 restoreGame();
 game = replay(ply);
@@ -964,4 +1180,6 @@ if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   get ply() { return ply; },
   load: (fen: string) => newGame(fen),
   engine,
+  live,
+  get detected() { return line.map((m) => detectedMoves.has(m)); },
 };

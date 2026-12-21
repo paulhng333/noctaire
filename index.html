@@ -34,7 +34,8 @@
         </a>
         <div class="seg mode-seg" role="group" aria-label="Mode">
           <button data-mode="analyze">Analyze</button>
-          <button data-mode="play">Play<span class="hide-xs">&nbsp;Stockfish</span></button>
+          <button data-mode="play">Play<span class="hide-sm">&nbsp;Stockfish</span></button>
+          <button data-mode="live" class="mode-live"><span class="live-dot" aria-hidden="true"></span>Live</button>
         </div>
         <div class="top-actions">
           <button class="icon-btn" id="btn-setup" data-icon="setup" title="Set up position / import" aria-label="Set up position or import"></button>
@@ -80,6 +81,55 @@
             </div>
             <input type="range" id="opt-elo" min="1320" max="3190" step="10" value="1600" />
             <label class="switch-row"><span>Show best-move hints</span><input type="checkbox" id="opt-hints" class="switch" /></label>
+          </div>
+
+          <div class="card live-card" id="live-card" hidden>
+            <div class="card-head">
+              <h2>Live Board Recognition</h2>
+              <span class="live-pill" id="live-pill" data-s="off">Off</span>
+            </div>
+            <div id="live-off">
+              <p class="live-intro">Share a window or browser tab that shows a chessboard. Noctaire reads the position, notices every new move and Stockfish suggests the best reply.</p>
+              <ul class="live-points">
+                <li>Runs only on this device. The screen is never recorded, stored or uploaded.</li>
+                <li>You choose exactly what to share, and can stop at any time.</li>
+                <li>Works with most board colours and piece styles. When the position can’t be read with certainty, you confirm it first.</li>
+              </ul>
+              <div class="live-unsupported" id="live-unsupported" hidden></div>
+              <label class="ack" id="live-ack-row"><input type="checkbox" id="live-ack" /><span>I’ll use this for my own analysis, replays, videos and training — <strong>not during games against other people</strong>.</span></label>
+              <button class="btn btn-accent btn-block" id="live-start">Share screen &amp; start</button>
+              <div class="live-off-msg" id="live-off-msg" role="status"></div>
+              <div class="live-alt">
+                <span>Or read a single image:</span>
+                <label class="btn btn-ghost btn-xs" for="live-file">Upload screenshot</label>
+                <input type="file" id="live-file" accept="image/*" hidden />
+              </div>
+              <p class="fine live-tip">Tip: put Noctaire and the board side by side, and share only the window with the board. You can also paste a screenshot with Ctrl/⌘&nbsp;+&nbsp;V.</p>
+            </div>
+            <div id="live-on" hidden>
+              <div class="live-preview">
+                <canvas id="live-canvas" aria-label="Preview of the shared screen. Drag to select the board manually."></canvas>
+                <div class="live-sel" id="live-sel" hidden></div>
+                <span class="live-rec" title="Processed locally, not recorded"><span></span>Local only</span>
+              </div>
+              <p class="fine live-hint">Wrong board or none found? Drag a square around the board in the preview.</p>
+              <div class="live-meter">
+                <span class="ctl-label">Recognition confidence</span>
+                <span class="live-conf-val" id="live-conf-val">—</span>
+              </div>
+              <div class="live-conf"><div class="live-conf-bar" id="live-conf-bar"></div></div>
+              <div class="live-msg" id="live-msg" role="status"></div>
+              <div class="live-detected">
+                <div class="live-sub"><span class="det-legend"><span class="det-dot"></span>Detected from screen</span><span class="sug-legend"><span class="sug-dot"></span>Suggested by Stockfish</span></div>
+                <ol id="live-moves" class="live-moves"></ol>
+              </div>
+              <div class="live-actions">
+                <button class="btn btn-danger" id="live-stop">Stop sharing</button>
+                <button class="btn btn-ghost" id="live-resync">Read position again</button>
+                <button class="btn btn-ghost" id="live-redetect">Find board again</button>
+              </div>
+              <div class="fine live-fps" id="live-fps"></div>
+            </div>
           </div>
 
           <div class="card analysis-card">
@@ -164,6 +214,10 @@
         <div class="ed-layout">
           <div class="ed-board" id="ed-board"></div>
           <div class="ed-side">
+            <div class="ed-live" id="ed-live" hidden>
+              <strong>Recognised from your screen.</strong> Check every square — squares marked <span class="unc-sample"></span> were unclear (<span id="ed-unc-count">0</span>). Fix anything wrong, choose who is to move, then confirm.
+              <button class="btn btn-ghost btn-xs" id="ed-rotate" type="button">Board is upside down — rotate 180°</button>
+            </div>
             <div class="ed-palette" id="ed-palette"></div>
             <div class="switch-row">
               <span>Side to move</span>
@@ -184,6 +238,11 @@
         <textarea id="import-text" rows="7" spellcheck="false" placeholder="rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1&#10;&#10;or&#10;&#10;1. e4 e5 2. Nf3 Nc6 3. Bb5 a6"></textarea>
         <div class="form-error" id="import-error"></div>
         <button class="btn btn-accent btn-block" id="import-apply">Load</button>
+        <div class="import-shot">
+          <span class="fine">Or recognise a position from a screenshot (works on iPhone and iPad too):</span>
+          <label class="btn btn-ghost btn-block" for="import-file">Choose screenshot…</label>
+          <input type="file" id="import-file" accept="image/*" hidden />
+        </div>
       </div>
     </dialog>
 
@@ -203,8 +262,11 @@
           <li>The gold arrow shows the best move. Tap <em>Play move</em> to make it.</li>
           <li>Use <em>Flip</em> to look from Black’s side, and <em>Set up</em> to enter any position.</li>
         </ul>
+        <h3>Live Board Recognition</h3>
+        <p>Live mode reads a chessboard from a window you choose to share, entirely on your device. It is built for analysing your own games, replays, broadcasts and training positions. Using engine help during games against other people breaks the fair-play rules of every chess site — please don’t. Noctaire never overlays other websites or hides itself.</p>
+        <p class="fine">Screen sharing is not available to websites on iPhone and iPad (Safari has no screen-capture API), so on iOS use “Upload screenshot” instead.</p>
         <h3>Open source &amp; licenses</h3>
-        <p class="fine">Chess engine: <a href="https://github.com/official-stockfish/Stockfish" target="_blank" rel="noopener">Stockfish</a> via <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">stockfish.js</a> (GPLv3, <a href="./engine/STOCKFISH-LICENSE.txt" target="_blank">license</a>). Rules: <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD-2). Pieces: “cburnett” by Colin M.L. Burnett (CC BY-SA 3.0). Fonts: Inter and Instrument Serif (SIL OFL). Noctaire itself is free software under the GPLv3 — <a href="https://github.com/paulhng333/noctaire" target="_blank" rel="noopener">source code</a>.</p>
+        <p class="fine">Chess engine: <a href="https://github.com/official-stockfish/Stockfish" target="_blank" rel="noopener">Stockfish</a> via <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">stockfish.js</a> (GPLv3, <a href="./engine/STOCKFISH-LICENSE.txt" target="_blank">license</a>). Rules: <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD-2). Pieces: “cburnett” by Colin M.L. Burnett (GPLv2+); recognition reference shapes from the merida (GPLv2+), chessnut (Apache 2.0) and mpchess (GPLv3+) sets. Fonts: Inter and Instrument Serif (SIL OFL). Noctaire itself is free software under the GPLv3 — <a href="https://github.com/paulhng333/noctaire" target="_blank" rel="noopener">source code</a>.</p>
       </div>
     </dialog>
 
