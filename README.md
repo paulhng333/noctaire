@@ -12,7 +12,7 @@ browser — no button to press, no account, no server, no limits.
 - Full chess rules via chess.js: castling, en passant, promotion, checkmate, stalemate, threefold repetition, fifty-move rule, insufficient material
 - Automatic Stockfish analysis after every move: best move (SAN + plain words), arrow on the board, evaluation, eval bar, top 3 lines with continuations, live depth
 - Depth selector (12–30), *Analyze again*, *Go deeper*
-- Play against Stockfish with adjustable strength (≈1320 Elo to full strength), as White or Black, with optional hints
+- Play against a Stockfish-based bot that adapts to your Elo (400–3000): the lower the rating, the more often it makes mistakes, and the bigger they are (≈75% accuracy at 700, ≈86% at 1500, best moves only at 3000). As White or Black, with optional hints. Ratings are approximate; `tests/bot-sim.mjs` measures them
 - Move history with navigation, undo, flip, FEN/PGN import and export, board editor
 - Six board themes, settings and game saved locally, works offline (service worker)
 - Multithreaded engine automatically when the host sends COOP/COEP headers; single-threaded otherwise

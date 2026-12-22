@@ -688,3 +688,8 @@ body.live-on .live-dot { background: #ff5d5d; box-shadow: 0 0 0 3px rgba(255, 93
   .tb { min-width: 34px; padding: 0 2px; }
   .tb-sep { margin: 0; }
 }
+
+/* opponent rating */
+.elo-num { width: 84px; padding: 6px 8px; text-align: right; font: inherit; font-size: 16px; font-variant-numeric: tabular-nums; color: var(--text); background: var(--surface-2); border: 1px solid var(--line-2); border-radius: 8px; }
+.elo-num:focus-visible { outline: 2px solid var(--accent-2); outline-offset: 1px; }
+.elo-note { margin: 8px 0 4px; font-size: 13px; line-height: 1.45; color: var(--muted); }

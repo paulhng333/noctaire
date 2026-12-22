@@ -1,3 +1,4 @@
+import { BOT_MAX, BOT_MIN, botLevel, botSearch, clampElo, pickMove } from './bot';
 import '@fontsource-variable/inter';
 import '@fontsource/instrument-serif';
 import './style.css';
@@ -39,7 +40,7 @@ interface Settings {
 }
 const DEFAULTS: Settings = {
   theme: 'midnight', depth: 20, lines: 3, arrows: true, coords: true, evalbar: true,
-  mode: 'analyze', side: 'w', elo: 1600, hints: true,
+  mode: 'analyze', side: 'w', elo: 1000, hints: true,
 };
 
 // ---------------------------------------------------------------- storage
@@ -62,6 +63,7 @@ const store = {
 const settings: Settings = { ...DEFAULTS, ...(store.get<Partial<Settings>>('settings') ?? {}) };
 if (!DEPTHS.includes(settings.depth)) settings.depth = DEFAULTS.depth;
 if (!['analyze', 'play', 'live'].includes(settings.mode)) settings.mode = 'analyze';
+settings.elo = clampElo(settings.elo);
 const saveSettings = () => store.set('settings', settings);
 
 // ---------------------------------------------------------------- dom helpers
@@ -277,8 +279,6 @@ async function opponentMove(token: number) {
   const opp = getOpponent();
   const fen = game.fen();
   const t0 = performance.now();
-  const max = opp.spin['UCI_Elo']?.max ?? 3190;
-  const full = settings.elo >= max;
   try {
     await opp.ready;
   } catch {
@@ -287,22 +287,19 @@ async function opponentMove(token: number) {
     renderAnalysis();
     return;
   }
-  const lo = opp.spin['UCI_Elo']?.min ?? 1320;
-  const elo = Math.max(lo, Math.min(max, settings.elo));
-  const movetime = Math.round(250 + ((elo - lo) / (max - lo)) * 1250);
-  const res = await opp.search(fen, `movetime ${movetime}`, 1, undefined, [
-    ['UCI_LimitStrength', full ? 'false' : 'true'],
-    ['UCI_Elo', String(elo)],
-  ]);
+  const elo = settings.elo;
+  const how = botSearch(elo);
+  const res = await opp.search(fen, how.go, how.multipv);
   const wait = 450 - (performance.now() - t0);
   if (wait > 0) await new Promise((r) => setTimeout(r, wait));
   if (token !== analysisToken) return;
   opponentThinking = false;
-  if (!res?.bestmove) {
+  const uci = res && (elo >= BOT_MAX ? res.bestmove : pickMove(res.lines, elo, game.turn() === 'w') ?? res.bestmove);
+  if (!uci) {
     renderAnalysis();
     return;
   }
-  applyMove(uciToObj(res.bestmove));
+  applyMove(uciToObj(uci));
 }
 
 // ---------------------------------------------------------------- formatting
@@ -581,9 +578,7 @@ function renderSettingsUi() {
   }
   $('#play-card').hidden = settings.mode !== 'play';
   $('#live-card').hidden = settings.mode !== 'live';
-  const elo = $<HTMLInputElement>('#opt-elo');
-  elo.value = String(settings.elo);
-  $('#elo-value').textContent = settings.elo >= +elo.max ? 'Maximum' : String(settings.elo);
+  renderElo();
   $('#side-label').textContent = settings.mode === 'play' ? 'You play' : 'Board side';
   board.setCoords(settings.coords);
   document.body.classList.toggle('mode-play', settings.mode === 'play');
@@ -764,9 +759,33 @@ for (const k of ['arrows', 'coords', 'evalbar', 'hints'] as const) {
   });
 }
 const eloInput = $<HTMLInputElement>('#opt-elo');
+const eloNum = $<HTMLInputElement>('#opt-elo-num');
+function renderElo() {
+  const e = settings.elo;
+  $<HTMLInputElement>('#opt-elo').value = String(e);
+  const num = $<HTMLInputElement>('#opt-elo-num');
+  if (document.activeElement !== num) num.value = String(e);
+  $('#elo-note').textContent = e >= BOT_MAX
+    ? 'Full strength: always plays the best move Stockfish finds.'
+    : `Plays with about ${botLevel(e).accuracy}% accuracy and makes mistakes like a player around ${e}. Applies from its next move.`;
+}
 eloInput.addEventListener('input', () => {
-  settings.elo = +eloInput.value;
-  $('#elo-value').textContent = settings.elo >= +eloInput.max ? 'Maximum' : String(settings.elo);
+  settings.elo = clampElo(+eloInput.value);
+  renderElo();
+});
+eloNum.addEventListener('input', () => {
+  // follow while typing, but only once it is a valid rating ("7" on the way to "700" is not)
+  const v = +eloNum.value;
+  if (v < BOT_MIN || v > BOT_MAX) return;
+  settings.elo = clampElo(v);
+  renderElo();
+  saveSettings();
+});
+eloNum.addEventListener('change', () => {
+  if (eloNum.value.trim()) settings.elo = clampElo(+eloNum.value);
+  eloNum.value = String(settings.elo);
+  renderElo();
+  saveSettings();
 });
 eloInput.addEventListener('change', () => saveSettings());
 

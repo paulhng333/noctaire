@@ -76,10 +76,11 @@
           <div class="card" id="play-card" hidden>
             <div class="card-head"><h2>Play against Stockfish</h2></div>
             <div class="row">
-              <label for="opt-elo">Strength</label>
-              <span class="row-val" id="elo-value">1600</span>
+              <label for="opt-elo-num">Your Elo</label>
+              <input type="number" id="opt-elo-num" class="elo-num" min="400" max="3000" step="50" value="1000" inputmode="numeric" />
             </div>
-            <input type="range" id="opt-elo" min="1320" max="3190" step="10" value="1600" />
+            <input type="range" id="opt-elo" min="400" max="3000" step="50" value="1000" aria-label="Your Elo" />
+            <p class="elo-note" id="elo-note" aria-live="polite"></p>
             <label class="switch-row"><span>Show best-move hints</span><input type="checkbox" id="opt-hints" class="switch" /></label>
           </div>
 
