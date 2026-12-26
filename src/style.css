@@ -299,6 +299,7 @@ a:hover { text-decoration: underline; }
 .bm-san { display: flex; align-items: center; gap: 10px; font-size: 34px; line-height: 1.15; white-space: nowrap; }
 .bm-piece { width: 34px; height: 34px; background-size: contain; background-repeat: no-repeat; flex: none; margin-bottom: 2px; }
 .bm-words { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bestmove[data-state='hidden'] .bm-words { white-space: normal; }
 .bm-play { grid-area: play; }
 .bestmove[data-state='ready'] .bm-san { animation: fade-up 0.3s var(--ease); }
 @keyframes fade-up { from { opacity: 0.2; transform: translateY(3px); } }
@@ -634,8 +635,13 @@ body.live-on .live-dot { background: #ff5d5d; box-shadow: 0 0 0 3px rgba(255, 93
 .live-intro { margin: 0 0 8px; color: #d4d5d8; font-size: 14.5px; }
 .live-points { margin: 0 0 12px; padding-left: 18px; color: var(--muted); font-size: 13.5px; }
 .live-points li { margin: 3px 0; }
-.ack { display: flex; gap: 10px; align-items: flex-start; font-size: 13.5px; color: #d4d5d8; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); margin-bottom: 10px; cursor: pointer; }
-.ack input { margin-top: 3px; accent-color: var(--det); width: 16px; height: 16px; flex: none; }
+.kind { border: 0; margin: 0 0 10px; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.kind legend { padding: 0; margin-bottom: 8px; font-size: 13.5px; font-weight: 650; color: var(--text); }
+.kind label { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line); cursor: pointer; font-size: 13.5px; color: #d4d5d8; transition: border-color 0.2s, background 0.2s; }
+.kind label:has(input:checked) { border-color: var(--det); background: var(--det-soft); }
+.kind input { margin-top: 2px; accent-color: var(--det); width: 16px; height: 16px; flex: none; }
+.kind strong { display: block; font-weight: 600; color: var(--text); }
+.kind small { display: block; margin-top: 2px; font-size: 12.5px; color: var(--muted); }
 .live-unsupported { padding: 10px 12px; border-radius: 10px; background: rgba(242, 182, 48, 0.08); border: 1px solid rgba(242, 182, 48, 0.25); color: #ead9b0; font-size: 13.5px; margin-bottom: 10px; }
 .live-off-msg { color: var(--muted); font-size: 13px; min-height: 0; margin-top: 8px; }
 .live-off-msg:empty { display: none; }
@@ -644,7 +650,7 @@ body.live-on .live-dot { background: #ff5d5d; box-shadow: 0 0 0 3px rgba(255, 93
 .live-preview { position: relative; border-radius: 10px; overflow: hidden; background: #000; border: 1px solid var(--line-2); touch-action: none; }
 .live-preview canvas { display: block; width: 100%; height: auto; min-height: 120px; cursor: crosshair; }
 .live-sel { position: absolute; border: 2px dashed var(--det); background: rgba(87, 211, 199, 0.12); pointer-events: none; }
-.live-rec { position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.6); color: #fff; }
+.live-rec { pointer-events: none; position: absolute; left: 8px; top: 8px; display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 650; padding: 3px 8px; border-radius: 99px; background: rgba(0, 0, 0, 0.6); color: #fff; }
 .live-rec span { width: 6px; height: 6px; border-radius: 50%; background: #ff5d5d; }
 .live-hint { margin: 6px 0 10px; }
 .live-meter { display: flex; justify-content: space-between; align-items: baseline; }
@@ -666,6 +672,7 @@ body.live-on .live-dot { background: #ff5d5d; box-shadow: 0 0 0 3px rgba(255, 93
 .det-empty { color: var(--faint); display: block !important; }
 .live-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .live-actions #live-stop { grid-column: 1 / -1; }
+body.live-watch .sug-legend { display: none; }
 .btn-danger { background: rgba(226, 120, 106, 0.14); color: #ff9c8f; border: 1px solid rgba(226, 120, 106, 0.4); }
 .btn-danger:hover { background: rgba(226, 120, 106, 0.24); }
 .live-fps { text-align: right; margin-top: 6px; }

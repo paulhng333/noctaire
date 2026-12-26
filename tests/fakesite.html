@@ -49,7 +49,8 @@ const P = {
   border: +(q.get('border') || 0),
   dots: q.get('dots') === '1',
 };
-const base = P.set === 'cburnett' ? '/pieces/cburnett/' : ['merida', 'chessnut', 'mpchess'].includes(P.set) ? `/pieces/ref/${P.set}/` : `/tests/sets/${P.set}/`;
+const dir = (set) => (set === 'cburnett' ? '/pieces/cburnett/' : ['celtic', 'chessnut', 'fantasy', 'firi', 'merida', 'mpchess', 'papercut', 'rhosgfx', 'spatial', 'totoy'].includes(set) ? `/ref-pieces/${set}/` : `/tests/sets/${set}/`);
+let base = dir(P.set);
 const s = P.size / 8;
 const el = document.getElementById('board');
 Object.assign(el.style, { left: P.left + 'px', top: P.top + 'px', width: P.size + 'px', height: P.size + 'px', border: P.border ? `${P.border}px solid #5c4a32` : '' });
@@ -116,6 +117,7 @@ window.site = {
   load(fen) { game.load(fen); last = null; pieceEls.forEach((e) => e.remove()); pieceEls.clear(); render(false); },
   undo() { game.undo(); last = null; pieceEls.forEach((e) => e.remove()); pieceEls.clear(); render(false); },
   fen: () => game.fen(),
+  look(set, light, dark) { base = dir(set); P.light = light; P.dark = dark; drawSquares(); fullRender(); },
   setBoard(left, top, size) { P.left = left; P.top = top; if (size) P.size = size; location.search = new URLSearchParams({ ...Object.fromEntries(q), left, top, size: P.size, fen: game.fen() }).toString(); },
 };
 window.ready = true;

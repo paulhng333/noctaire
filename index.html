@@ -90,14 +90,18 @@
               <span class="live-pill" id="live-pill" data-s="off">Off</span>
             </div>
             <div id="live-off">
-              <p class="live-intro">Share a window or browser tab that shows a chessboard. Noctaire reads the position, notices every new move and Stockfish suggests the best reply.</p>
+              <p class="live-intro">Share a window or browser tab that shows a chessboard. Noctaire reads the position, follows every new move and analyses it with Stockfish.</p>
               <ul class="live-points">
                 <li>Runs only on this device. The screen is never recorded, stored or uploaded.</li>
                 <li>You choose exactly what to share, and can stop at any time.</li>
                 <li>Works with most board colours and piece styles. When the position can’t be read with certainty, you confirm it first.</li>
               </ul>
               <div class="live-unsupported" id="live-unsupported" hidden></div>
-              <label class="ack" id="live-ack-row"><input type="checkbox" id="live-ack" /><span>I’ll use this for my own analysis, replays, videos and training — <strong>not during games against other people</strong>.</span></label>
+              <fieldset class="kind" id="live-kind">
+                <legend>What are you sharing?</legend>
+                <label><input type="radio" name="live-kind" id="live-kind-now" value="now" /><span><strong>My own board, a bot, a puzzle or a video</strong><small>Shows the best move right away.</small></span></label>
+                <label><input type="radio" name="live-kind" id="live-kind-person" value="person" /><span><strong>A game against a person, friends included</strong><small>Follows along without any hints. You get the full analysis when the game is over.</small></span></label>
+              </fieldset>
               <button class="btn btn-accent btn-block" id="live-start">Share screen &amp; start</button>
               <div class="live-off-msg" id="live-off-msg" role="status"></div>
               <div class="live-alt">
@@ -264,10 +268,10 @@
           <li>Use <em>Flip</em> to look from Black’s side, and <em>Set up</em> to enter any position.</li>
         </ul>
         <h3>Live Board Recognition</h3>
-        <p>Live mode reads a chessboard from a window you choose to share, entirely on your device. It is built for analysing your own games, replays, broadcasts and training positions. Using engine help during games against other people breaks the fair-play rules of every chess site — please don’t. Noctaire never overlays other websites or hides itself.</p>
+        <p>Live mode reads a chessboard from a window you choose to share, entirely on your device. It is built for analysing your own games, replays, broadcasts and training positions. Using engine help during games against other people breaks the fair-play rules of every chess site. That is why Live asks what you share: it follows a game against a person without any hints and shows the full analysis once the game is over. Noctaire never overlays other websites or hides itself.</p>
         <p class="fine">Screen sharing is not available to websites on iPhone and iPad (Safari has no screen-capture API), so on iOS use “Upload screenshot” instead.</p>
         <h3>Open source &amp; licenses</h3>
-        <p class="fine">Chess engine: <a href="https://github.com/official-stockfish/Stockfish" target="_blank" rel="noopener">Stockfish</a> via <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">stockfish.js</a> (GPLv3, <a href="./engine/STOCKFISH-LICENSE.txt" target="_blank">license</a>). Rules: <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD-2). Pieces: “cburnett” by Colin M.L. Burnett (GPLv2+); recognition reference shapes from the merida (GPLv2+), chessnut (Apache 2.0) and mpchess (GPLv3+) sets. Fonts: Inter and Instrument Serif (SIL OFL). Noctaire itself is free software under the GPLv3 — <a href="https://github.com/paulhng333/noctaire" target="_blank" rel="noopener">source code</a>.</p>
+        <p class="fine">Chess engine: <a href="https://github.com/official-stockfish/Stockfish" target="_blank" rel="noopener">Stockfish</a> via <a href="https://github.com/nmrugg/stockfish.js" target="_blank" rel="noopener">stockfish.js</a> (GPLv3, <a href="./engine/STOCKFISH-LICENSE.txt" target="_blank">license</a>). Rules: <a href="https://github.com/jhlywa/chess.js" target="_blank" rel="noopener">chess.js</a> (BSD-2). Pieces: “cburnett” by Colin M.L. Burnett (GPLv2+); outlines for board recognition made from merida by Armando Hernandez Marroquin (GPLv2+), chessnut by Alexis Luengas (Apache 2.0), mpchess by Maxime Chupin (GPLv3+), celtic, fantasy and spatial by Maurizio Monge (MIT), rhosgfx by RhosGFX (CC0), and papercut by Nikolay Anzarov, totoy by Kosal Sen and Firi by James Faure (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>). Fonts: Inter and Instrument Serif (SIL OFL). Noctaire itself is free software under the GPLv3 — <a href="https://github.com/paulhng333/noctaire" target="_blank" rel="noopener">source code</a>.</p>
       </div>
     </dialog>
 

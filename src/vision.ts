@@ -183,6 +183,16 @@ function ringColor(img: Img, x0: number, y0: number, s: number): RGB {
   return [median(rs), median(gs), median(bs)];
 }
 
+/** Colour of a square in its corners (median, so a coordinate or a piece there does no harm). */
+function cornerColor(img: Img, x0: number, y0: number): RGB {
+  const list: RGB[] = [];
+  for (const y of [2, 3, 4, SQ - 5, SQ - 4, SQ - 3]) for (const x of [2, 3, 4, SQ - 5, SQ - 4, SQ - 3]) {
+    const k = ((y0 + y) * img.width + x0 + x) * 4;
+    list.push([img.data[k], img.data[k + 1], img.data[k + 2]]);
+  }
+  return medianRGB(list);
+}
+
 /** Does the rect contain a light/dark checker pattern with a light top-left square? */
 export function checkerScore(img: Img, r: Rect, bgsIn?: RGB[]): CheckerResult {
   const s = r.size / 8;
@@ -198,12 +208,41 @@ export function checkerScore(img: Img, r: Rect, bgsIn?: RGB[]): CheckerResult {
   };
   const disp = (trimmed(A, mA) + trimmed(B, mB)) / 2;
   const lightFirst = lum(...mA) > lum(...mB) + 4;
-  const valid = dAB > 24 && lightFirst && disp < dAB * 0.22;
+  // half an outer row or column in one foreign colour: that is the page next to the board
+  const outside = [0, 1, 2, 3].some((side) => {
+    const off: RGB[] = [];
+    for (let k = 0; k < 8; k++) {
+      const i = side === 0 ? k : side === 1 ? 56 + k : side === 2 ? k * 8 : k * 8 + 7;
+      const c = bgs[i];
+      if (Math.min(cdist(c, mA), cdist(c, mB)) > dAB * 0.3 || cdist(c, ((i >> 3) + i) & 1 ? mB : mA) > dAB * 0.7) off.push(c);
+    }
+    const m = medianRGB(off);
+    return off.filter((c) => cdist(c, m) < 12).length >= 4;
+  });
+  const valid = dAB > 24 && lightFirst && !outside && disp < dAB * 0.22;
   return { valid, score: lightFirst ? dAB / (disp + 4) : 0, dAB, disp, bgs };
 }
 
 /** Find the most likely chessboard in a frame. Returns the board square in img coordinates. */
 export function detectBoard(img: Img): { rect: Rect; check: CheckerResult } | null {
+  const found = searchBoard(img);
+  if (found) return found;
+  // wood grain, woven patterns and soft borders hide the edges; at half the size they blur away
+  const z = searchBoard(halve(img));
+  return z && { rect: { x: z.rect.x * 2, y: z.rect.y * 2, size: z.rect.size * 2 }, check: z.check };
+}
+
+function halve(img: Img): Img {
+  const W = img.width, w = W >> 1, h = img.height >> 1, d = img.data;
+  const data = new Uint8ClampedArray(w * h * 4);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const from = (y * 2 * W + x * 2) * 4, to = (y * w + x) * 4;
+    for (let c = 0; c < 4; c++) data[to + c] = (d[from + c] + d[from + 4 + c] + d[from + W * 4 + c] + d[from + W * 4 + 4 + c]) / 4;
+  }
+  return { data, width: w, height: h };
+}
+
+function searchBoard(img: Img): { rect: Rect; check: CheckerResult } | null {
   const minDim = Math.min(img.width, img.height);
   const minS = 10;
   const maxS = minDim / 7.5;
@@ -238,31 +277,160 @@ export function detectBoard(img: Img): { rect: Rect; check: CheckerResult } | nu
   return best;
 }
 
+// ------------------------------------------------------------------ exact alignment
+/** Rough place of the checker pattern: where do light and dark squares stand out most? */
+function coarseGrid(img: Img): Rect {
+  const W = img.width, d = img.data, H = W >> 1, N = H + 1;
+  // summed-area tables at half resolution, one per colour channel
+  const I = [new Float64Array(N * N), new Float64Array(N * N), new Float64Array(N * N)];
+  for (let c = 0; c < 3; c++) {
+    const T = I[c];
+    for (let y = 0; y < H; y++) {
+      let row = 0;
+      for (let x = 0; x < H; x++) {
+        row += d[(y * 2 * W + x * 2) * 4 + c];
+        T[(y + 1) * N + x + 1] = T[y * N + x + 1] + row;
+      }
+    }
+  }
+  const clip = (v: number) => (v < 0 ? 0 : v > H ? H : Math.round(v));
+  let best: Rect = { x: 0, y: 0, size: W }, top = -Infinity;
+  for (const f of [1, 0.95, 1.05]) {
+    const s = (H / 8) * f, mid = (H - 8 * s) / 2;
+    for (let oy = -6; oy < 6; oy++) for (let ox = -6; ox < 6; ox++) {
+      const sum = [0, 0, 0, 0, 0, 0], n = [0, 0];
+      for (let r = 0; r < 8; r++) for (let q = 0; q < 8; q++) {
+        const x = mid + (q + ox / 12) * s, y = mid + (r + oy / 12) * s;
+        // a frame just inside the square: the piece in the middle is left out
+        const x0 = clip(x + 0.05 * s), x1 = clip(x + 0.95 * s), y0 = clip(y + 0.05 * s), y1 = clip(y + 0.95 * s);
+        if ((x1 - x0) * (y1 - y0) < 0.5 * s * s) continue;
+        const u0 = clip(x + 0.2 * s), u1 = clip(x + 0.8 * s), v0 = clip(y + 0.2 * s), v1 = clip(y + 0.8 * s);
+        const k = (r + q) & 1;
+        n[k] += (x1 - x0) * (y1 - y0) - (u1 - u0) * (v1 - v0);
+        for (let c = 0; c < 3; c++) {
+          const T = I[c];
+          sum[k * 3 + c] += T[y1 * N + x1] - T[y0 * N + x1] - T[y1 * N + x0] + T[y0 * N + x0]
+            - (T[v1 * N + u1] - T[v0 * N + u1] - T[v1 * N + u0] + T[v0 * N + u0]);
+        }
+      }
+      if (!n[0] || !n[1]) continue;
+      const A: RGB = [sum[0] / n[0], sum[1] / n[0], sum[2] / n[0]], B: RGB = [sum[3] / n[1], sum[4] / n[1], sum[5] / n[1]];
+      const v = lum(...A) > lum(...B) ? cdist(A, B) : -1;
+      if (v > top) { top = v; best = { x: (mid + (ox / 12) * s) * 2, y: (mid + (oy / 12) * s) * 2, size: 16 * s }; }
+    }
+  }
+  return best;
+}
+
+/**
+ * Exact place of the 8x8 grid near `at`. Only the light/dark change at the borders between
+ * squares counts, with the sign a checkerboard must have there, so pieces, arrows and
+ * highlights don't disturb it. fit: 1 = every border is where it should be, 0 = no grid here.
+ */
+function fineGrid(img: Img, at: Rect): { rect: Rect; fit: number } {
+  const W = img.width, d = img.data;
+  const bgs = checkerScore(img, at).bgs;
+  const light = medianRGB(bgs.filter((_, i) => (((i >> 3) + i) & 1) === 0));
+  const dark = medianRGB(bgs.filter((_, i) => (((i >> 3) + i) & 1) === 1));
+  const ax = light.map((v, k) => v - dark[k]);
+  const n2 = ax[0] ** 2 + ax[1] ** 2 + ax[2] ** 2;
+  if (n2 < 24 * 24 || lum(...light) <= lum(...dark)) return { rect: at, fit: 0 };
+  // t = 1 on light squares, 0 on dark squares, whatever the board's colours are
+  const t = new Float32Array(W * W);
+  for (let p = 0, k = 0; p < t.length; p++, k += 4) {
+    const v = ((d[k] - dark[0]) * ax[0] + (d[k + 1] - dark[1]) * ax[1] + (d[k + 2] - dark[2]) * ax[2]) / n2;
+    t[p] = v < -0.25 ? -0.25 : v > 1.25 ? 1.25 : v;
+  }
+  // change across every possible border position, added up over the 8 rows (or columns)
+  const profile = (vertical: boolean, o: number, s: number): Float32Array => {
+    const P = new Float32Array(W + 1);
+    const e = vertical ? 1 : W;
+    for (let r = 0; r < 8; r++) {
+      const a = Math.max(0, Math.round(o + (r + 0.25) * s)), b = Math.min(W - 1, Math.round(o + (r + 0.75) * s));
+      if (b < a) continue;
+      const w = (r & 1 ? -1 : 1) / (16 * (Math.floor((b - a) / 2) + 1));
+      for (let v = a; v <= b; v += 2) for (let u = 2; u <= W - 2; u++) {
+        const q = vertical ? v * W + u : u * W + v;
+        P[u] += w * (t[q] + t[q + e] - t[q - e] - t[q - 2 * e]);
+      }
+    }
+    return P;
+  };
+  const score = (P: Float32Array, o: number, sq: number) => {
+    let sum = 0;
+    for (let k = 1; k < 8; k++) {
+      const u = o + k * sq, i = Math.floor(u);
+      if (i < 0 || i >= W) return -9;
+      const v = P[i] + (P[i + 1] - P[i]) * (u - i);
+      sum += k & 1 ? -v : v;
+    }
+    return sum / 7;
+  };
+  let { x, y, size } = at, fit = 0;
+  for (const [range, ds, step] of [[0.16, 0.036, 1], [0.05, 0.01, 0.5], [0.02, 0.003, 0.25]]) {
+    const s = size / 8;
+    const PX = profile(true, y, s), PY = profile(false, x, s);
+    const best = { x, y, s, f: -9, fit: 0 };
+    for (let sq = s * (1 - ds); sq <= s * (1 + ds) + 1e-6; sq += step / 6) {
+      const mid = 4 * (s - sq); // keep the centre while the size changes
+      let bx = 0, by = 0, fx = -9, fy = -9;
+      for (let o = -range * s; o <= range * s + 1e-6; o += step) {
+        const a = score(PX, x + mid + o, sq), b = score(PY, y + mid + o, sq);
+        if (a > fx) { fx = a; bx = x + mid + o; }
+        if (b > fy) { fy = b; by = y + mid + o; }
+      }
+      if (fx + fy > best.f) { best.f = fx + fy; best.x = bx; best.y = by; best.s = sq; best.fit = Math.min(fx, fy); }
+    }
+    x = best.x; y = best.y; size = best.s * 8; fit = best.fit;
+  }
+  return { rect: { x, y, size }, fit: Math.max(0, fit > 1 ? 2 - fit : fit) };
+}
+
+/** Exact place of the grid inside a square crop that is up to half a square off. */
+export function snapGrid(img: Img): { rect: Rect; fit: number } {
+  const near = fineGrid(img, { x: 0, y: 0, size: img.width });
+  if (near.fit > 0.8) return near;
+  const far = fineGrid(img, coarseGrid(img));
+  return far.fit > near.fit ? far : near;
+}
+
 // ------------------------------------------------------------------ square analysis
 export const CROP = 512; // board crops are resampled to 512x512 -> 64 px squares
 const SQ = CROP / 8;
 const IN0 = 6, IN1 = SQ - 6; // inner region excluding square borders / corner labels
-const IN = IN1 - IN0;
+export const IN = IN1 - IN0; // side of the inner region that is looked at
+const shade = (i: number) => ((i & 7) + (i >> 3)) % 2; // light or dark square
+const far = (a: RGB, b: RGB) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1]), Math.abs(a[2] - b[2]));
+/** How much two colours differ in hue: 0 when one is just a darker or lighter shade (wood, a shadow). */
+const tint = (a: RGB, b: RGB) => { const d = a.map((v, k) => v - b[k]); return Math.max(...d) - Math.min(...d); };
 const G = 24;
 
-export interface Sil { grid: Uint8Array; hr: number; wr: number }
+export interface Sil { grid: Uint8Array; hr: number; wr: number; full: Uint8Array }
+
+/**
+ * How to tell the two sides apart: the direction in colour space that leads to the lighter side,
+ * and the limit between them. Mostly it is just brightness, but it can also be silver against gold.
+ */
+export interface Split { dir: RGB; at: number }
 
 export interface SquareInfo {
   bg: RGB;
   z: number; // occupancy score (>=1 occupied)
   occ: boolean;
   occConf: number;
-  lum: number; // piece tone in [-1, 1]: >0 light piece, <0 dark piece
+  body: RGB | null; // colour of the piece itself, without its lines
+  lum: number; // where that colour lies along the split: above its limit = light piece
   sil: Sil | null;
 }
 
 export interface BoardObs {
   squares: SquareInfo[];
   checker: CheckerResult;
-  threshold: number;
+  split: Split;
   chars: string; // 64 chars, screen order: '.', 'w', 'b' or '?'
   confidence: number; // 0..1
   uncertain: number;
+  fit: number; // how exactly the crop sits on the squares (see snapGrid)
 }
 
 function normSil(fill: Uint8Array): Sil | null {
@@ -280,35 +448,55 @@ function normSil(fill: Uint8Array): Sil | null {
     const sy = Math.floor(miny + (gy + 0.5 - offy) / scale);
     if (sx >= minx && sx <= maxx && sy >= miny && sy <= maxy && fill[sy * IN + sx]) grid[gy * G + gx] = 1;
   }
-  return { grid, hr: bh / IN, wr: bw / IN };
+  return { grid, hr: bh / IN, wr: bw / IN, full: fill };
 }
 
-/** Remove connected parts smaller than a fifth of the largest one; returns the pixel count left. */
+/**
+ * Keep the piece and drop what else lies on the square (coordinates in the corners, dots).
+ * Some pieces are drawn in separate parts, like a cross floating above the king's crown:
+ * parts right above or below the middle of the piece belong to it. Returns the pixels left.
+ */
 function keepMainBlobs(mask: Uint8Array): number {
   const lab = new Int32Array(IN * IN);
-  const sizes: number[] = [0];
+  const parts: { n: number; sx: number; x0: number; x1: number; y0: number; y1: number }[] = [];
   const stack: number[] = [];
   for (let s = 0; s < IN * IN; s++) {
     if (!mask[s] || lab[s]) continue;
-    const id = sizes.length; let n = 0;
+    const part = { n: 0, sx: 0, x0: IN, x1: 0, y0: IN, y1: 0 };
+    const id = parts.push(part);
     lab[s] = id; stack.push(s);
     while (stack.length) {
-      const p = stack.pop()!; n++;
+      const p = stack.pop()!;
       const x = p % IN, y = (p / IN) | 0;
+      part.n++; part.sx += x;
+      part.x0 = Math.min(part.x0, x); part.x1 = Math.max(part.x1, x);
+      part.y0 = Math.min(part.y0, y); part.y1 = Math.max(part.y1, y);
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const u = x + dx, v = y + dy;
-        if (u < 0 || v < 0 || u >= IN || v >= IN) continue;
-        const q = v * IN + u;
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= IN || ny >= IN) continue;
+        const q = ny * IN + nx;
         if (mask[q] && !lab[q]) { lab[q] = id; stack.push(q); }
       }
     }
-    sizes.push(n);
   }
-  const big = Math.max(0, ...sizes);
+  if (!parts.length) return 0;
+  const main = parts.reduce((a, b) => (b.n > a.n ? b : a));
+  const keep = new Set(parts.filter((p) => p.n * 5 >= main.n));
+  const margin = (main.x1 - main.x0) * 0.2;
+  let { y0, y1 } = main;
+  for (let more = true; more;) {
+    more = false;
+    for (const p of parts) {
+      const mid = p.sx / p.n;
+      if (keep.has(p) || p.n < 8 || mid < main.x0 + margin || mid > main.x1 - margin || p.y0 > y1 + 8 || p.y1 < y0 - 8) continue;
+      keep.add(p);
+      y0 = Math.min(y0, p.y0); y1 = Math.max(y1, p.y1);
+      more = true;
+    }
+  }
   let count = 0;
-  for (let p = 0; p < IN * IN; p++) {
-    if (!mask[p]) continue;
-    if (sizes[lab[p]] * 5 < big) mask[p] = 0; else count++;
+  for (let p = 0; p < mask.length; p++) if (lab[p]) {
+    if (keep.has(parts[lab[p] - 1])) count++; else mask[p] = 0;
   }
   return count;
 }
@@ -352,118 +540,315 @@ export function silFromAlpha(alpha: Uint8ClampedArray, size: number): Sil | null
   return normSil(solidArea(mask));
 }
 
-export function analyzeBoard(img: Img, fixedThreshold?: number): BoardObs {
+/** Unpack the pieces of a reference set (see scripts/make-refs.cjs). */
+export function silsFromBase64(data: string): (Sil | null)[] {
+  const bytes = atob(data);
+  const each = (IN * IN) / 8;
+  return Array.from({ length: bytes.length / each }, (_, n) => {
+    const full = new Uint8Array(IN * IN);
+    for (let i = 0; i < full.length; i++) full[i] = (bytes.charCodeAt(n * each + (i >> 3)) >> (i & 7)) & 1;
+    return normSil(full);
+  });
+}
+
+const DIFF = 24, DIFF_MAX = 84; // a pixel this far from the square's colour belongs to a piece (further on wood, marble, ...)
+const PLAIN = 3; // squares that vary no more than this have one single colour (no wood, marble, ...)
+const GLOW = 16; // a square whose edges differ this much from its corners glows
+const FAINT = 9; // this far is enough on boards whose empty squares are perfectly plain
+
+/** What the board itself looks like. For light and dark squares: the usual colour, how much they vary, and the limit that follows. */
+interface Ground { usual: RGB[]; grain: number[]; diff: number[] }
+
+function readGround(img: Img, bgs: RGB[]): Ground {
+  const d = img.data;
+  const grains = bgs.map((bg, i) => {
+    const x0 = (i & 7) * SQ + IN0, y0 = (i >> 3) * SQ + IN0;
+    const count = new Uint16Array(256);
+    for (let y = 0; y < IN; y++) for (let x = 0; x < IN; x++) {
+      const k = ((y0 + y) * img.width + x0 + x) * 4;
+      count[Math.max(Math.abs(d[k] - bg[0]), Math.abs(d[k + 1] - bg[1]), Math.abs(d[k + 2] - bg[2]))]++;
+    }
+    let v = 255; // all but 5 % of the square are closer to its colour than this
+    for (let n = count[v]; n < IN * IN * 0.05; n += count[v]) v--;
+    return v;
+  });
+  // with 32 pieces at most, the 12 calmest light and the 12 calmest dark squares are empty ones
+  const grain = [0, 1].map((side) => grains.filter((_, i) => shade(i) === side).sort((a, b) => a - b)[11]);
+  return {
+    usual: [0, 1].map((side) => medianRGB(bgs.filter((_, i) => shade(i) === side))),
+    grain, diff: grain.map((v) => Math.min(DIFF_MAX, Math.max(DIFF, v * 1.5))),
+  };
+}
+
+/**
+ * The colour of the piece itself. As a person sees it, the filling counts and not the lines:
+ * white pieces have dark outlines, black ones light engravings. So the spots are split into
+ * light and dark ones, and a spot counts the more, the thicker its patch is.
+ */
+function bodyColour(img: Img, x0: number, y0: number, area: Uint8Array, mask: Uint8Array, square: number): RGB | null {
+  const d = img.data, N = IN * IN;
+  const v = new Uint8Array(N), use = new Uint8Array(N);
+  const at = (p: number) => ((y0 + ((p / IN) | 0)) * img.width + x0 + (p % IN)) * 4;
+  let all = 0, inside = 0, holes = 0;
+  for (let y = 0; y < IN; y++) for (let x = 0; x < IN; x++) {
+    const p = y * IN + x;
+    if (!area[p]) continue;
+    all++;
+    const k = at(p);
+    v[p] = lum(d[k], d[k + 1], d[k + 2]);
+    // without the rim, which is outline
+    if (x && y && x < IN - 1 && y < IN - 1 && area[p - 1] && area[p + 1] && area[p - IN] && area[p + IN]) {
+      use[p] = 1; inside++;
+      if (!mask[p]) holes++;
+    }
+  }
+  // a dark square seen through a hole in the piece says nothing about the piece
+  const skip = square < 128 && holes <= inside / 2;
+  if (skip) inside -= holes;
+  const rim = inside < Math.max(30, all * 0.12); // too thin to do without
+  const hist = new Uint16Array(256);
+  let n = 0;
+  for (let p = 0; p < N; p++) {
+    use[p] = area[p] && (use[p] || rim) && !(skip && !mask[p]) ? 1 : 0;
+    if (use[p]) { hist[v[p]]++; n++; }
+  }
+  if (!n) return null;
+  const quantile = (q: number) => { let i = 0; for (let sum = hist[0]; sum <= q * n && i < 255; sum += hist[++i]); return i; };
+  const lo = quantile(0.05), hi = quantile(0.95);
+  const cut = hi - lo < 50 ? -1 : (lo + hi) / 2;
+  for (let p = 0; p < N; p++) if (use[p] && v[p] > cut) use[p] = 2;
+  // distance of every spot to the edge of its light or dark patch
+  const thick = new Float32Array(N);
+  const from = (p: number, x: number, y: number, c: number) => (x < 0 || y < 0 || x >= IN || y >= IN || use[p] !== c ? 0 : thick[p]);
+  for (let y = 0; y < IN; y++) for (let x = 0; x < IN; x++) {
+    const p = y * IN + x, c = use[p];
+    if (c) thick[p] = Math.min(from(p - 1, x - 1, y, c) + 1, from(p - IN, x, y - 1, c) + 1, from(p - IN - 1, x - 1, y - 1, c) + 1.4, from(p - IN + 1, x + 1, y - 1, c) + 1.4);
+  }
+  const weight = new Float64Array(256), sums = [0, 1, 2].map(() => new Float64Array(256));
+  let total = 0;
+  for (let y = IN - 1; y >= 0; y--) for (let x = IN - 1; x >= 0; x--) {
+    const p = y * IN + x, c = use[p];
+    if (!c) continue;
+    thick[p] = Math.min(thick[p], from(p + 1, x + 1, y, c) + 1, from(p + IN, x, y + 1, c) + 1, from(p + IN + 1, x + 1, y + 1, c) + 1.4, from(p + IN - 1, x - 1, y + 1, c) + 1.4);
+    const w = (thick[p] - 0.5) ** 3, k = at(p);
+    weight[v[p]] += w; total += w;
+    for (let ch = 0; ch < 3; ch++) sums[ch][v[p]] += w * d[k + ch];
+  }
+  // mean of the lighter middle part (55 % to 85 %): changes gradually when light and dark are close
+  const out: RGB = [0, 0, 0];
+  let seen = 0;
+  for (let i = 0; i < 256; i++) {
+    if (!weight[i]) continue;
+    const a = seen / total;
+    seen += weight[i];
+    const part = Math.max(0, Math.min(seen / total, 0.85) - Math.max(a, 0.55)) / 0.3;
+    for (let ch = 0; ch < 3; ch++) out[ch] += (part * sums[ch][i]) / weight[i];
+  }
+  return out;
+}
+
+/**
+ * One square: is there a piece, what colour is it, what is its outline?
+ * `faint` also counts small differences: all of them, or only parts that are still lighter
+ * than a light square (or darker than a dark one). A shadow is the other way round.
+ */
+function lookAt(img: Img, i: number, bg: RGB, ground: Ground, faint?: 'all' | 'beyond'): SquareInfo {
   const W = img.width;
   const d = img.data;
-  const squares: SquareInfo[] = [];
-  const bgs: RGB[] = [];
-  for (let i = 0; i < 64; i++) {
-    const r = i >> 3, c = i & 7;
-    const x0 = c * SQ, y0 = r * SQ;
-    const bg = ringColor(img, x0, y0, SQ);
-    bgs.push(bg);
-    const mask = new Uint8Array(IN * IN);
-    let count = 0;
-    for (let y = 0; y < IN; y++) {
-      const row = (y0 + IN0 + y) * W;
-      for (let x = 0; x < IN; x++) {
-        const k = (row + x0 + IN0 + x) * 4;
-        const dd = Math.max(Math.abs(d[k] - bg[0]), Math.abs(d[k + 1] - bg[1]), Math.abs(d[k + 2] - bg[2]));
-        if (dd > 24) { mask[y * IN + x] = 1; count++; }
-      }
-    }
-    // coordinate labels, move dots in a corner etc. are separate blobs: keep the piece only
-    count = keepMainBlobs(mask);
-    // extents: rows / cols holding at least 2 mask pixels
-    let y1 = -1, y2 = -1, x1 = -1, x2 = -1;
-    for (let y = 0; y < IN; y++) {
-      let n = 0;
-      for (let x = 0; x < IN; x++) n += mask[y * IN + x];
-      if (n >= 2) { if (y1 < 0) y1 = y; y2 = y; }
-    }
+  const x0 = (i & 7) * SQ, y0 = (i >> 3) * SQ;
+  const mask = new Uint8Array(IN * IN);
+  const tone = lum(bg[0], bg[1], bg[2]);
+  const beyond = tone > 170 ? 1 : tone < 85 ? -1 : 0;
+  const diff = ground.diff[shade(i)];
+  let count = 0;
+  for (let y = 0; y < IN; y++) {
+    const row = (y0 + IN0 + y) * W;
     for (let x = 0; x < IN; x++) {
-      let n = 0;
-      for (let y = 0; y < IN; y++) n += mask[y * IN + x];
-      if (n >= 2) { if (x1 < 0) x1 = x; x2 = x; }
+      const k = (row + x0 + IN0 + x) * 4;
+      const dd = Math.max(Math.abs(d[k] - bg[0]), Math.abs(d[k + 1] - bg[1]), Math.abs(d[k + 2] - bg[2]));
+      if (dd > diff || (faint && dd > FAINT && (faint === 'all' || (lum(d[k], d[k + 1], d[k + 2]) - tone) * beyond > 0))) { mask[y * IN + x] = 1; count++; }
     }
-    const frac = count / (IN * IN);
-    const vext = y1 < 0 ? 0 : (y2 - y1 + 1) / IN;
-    const hext = x1 < 0 ? 0 : (x2 - x1 + 1) / IN;
-    const z = Math.min(frac / 0.05, vext / 0.45, hext / 0.25);
-    const occ = z >= 1;
-    const occConf = z === 0 ? 1 : Math.min(1, Math.abs(Math.log2(z)) / 0.9);
-    let lumv = 0;
-    let sil: Sil | null = null;
-    if (occ) {
-      // tone: how much of the piece's interior is solidly light vs solidly dark.
-      // "Solid" = a whole 3x3 neighbourhood is light (or dark), so thin outlines and
-      // engraving lines don't count — only the body colour does, as a person sees it.
-      // Interior = outline-enclosed area, so a white piece on a white square still
-      // counts as light inside.
-      const area = solidArea(mask);
-      const L = new Float32Array(IN * IN);
-      for (let y = 0; y < IN; y++) for (let x = 0; x < IN; x++) {
-        const k = ((y0 + IN0 + y) * W + x0 + IN0 + x) * 4;
-        L[y * IN + x] = lum(d[k], d[k + 1], d[k + 2]);
-      }
-      let bright = 0, dark = 0, coreB = 0, coreD = 0;
-      for (let y = 1; y < IN - 1; y++) for (let x = 1; x < IN - 1; x++) {
-        const p = y * IN + x;
-        if (!area[p]) continue;
-        const l = L[p];
-        if (l >= 160) bright++;
-        else if (l <= 90) dark++;
-        let mn = 255, mx = 0;
-        for (let dy = -IN; dy <= IN; dy += IN) for (let dx = -1; dx <= 1; dx++) {
-          const v = L[p + dy + dx]; if (v < mn) mn = v; if (v > mx) mx = v;
-        }
-        if (mn >= 150) coreB++;
-        else if (mx <= 100) coreD++;
-      }
-      lumv = coreB + coreD >= 12 ? (coreB - coreD) / (coreB + coreD + 1) : (bright - dark) / (bright + dark + 1);
-      sil = normSil(area);
-    }
-    squares.push({ bg, z, occ, occConf, lum: lumv, sil });
   }
+  // A glow (e.g. red behind a king in check) covers the whole square but fades out in the
+  // corners. It only shifts the colour of the square one way: the piece is what differs otherwise,
+  // or not at all where the glow is strong.
+  const usual = ground.usual[shade(i)];
+  const way = [bg[0] - usual[0], bg[1] - usual[1], bg[2] - usual[2]];
+  if (Math.min(tint(bg, usual), far(bg, usual)) > GLOW && far(cornerColor(img, x0, y0), usual) < GLOW) {
+    const along = (c: number[]) => (c[0] * way[0] + c[1] * way[1] + c[2] * way[2]) / (Math.hypot(...c) * Math.hypot(...way) || 1);
+    const limit = Math.max(0.9, (1 + along(usual.map((v) => -v))) / 2); // half-way to black on light squares
+    for (let y = 0; y < IN; y++) for (let x = 0; x < IN; x++) {
+      const k = ((y0 + IN0 + y) * W + x0 + IN0 + x) * 4;
+      const c = [d[k] - usual[0], d[k + 1] - usual[1], d[k + 2] - usual[2]];
+      const plain = Math.max(...c.map(Math.abs)) <= diff;
+      mask[y * IN + x] = (plain ? Math.hypot(x - IN / 2, y - IN / 2) < IN / 2 : along(c) < limit) ? 1 : 0;
+    }
+  }
+  // coordinate labels, move dots in a corner etc. are separate blobs: keep the piece only
+  count = keepMainBlobs(mask);
+  // extents: rows / cols holding at least 2 mask pixels
+  let y1 = -1, y2 = -1, x1 = -1, x2 = -1;
+  for (let y = 0; y < IN; y++) {
+    let n = 0;
+    for (let x = 0; x < IN; x++) n += mask[y * IN + x];
+    if (n >= 2) { if (y1 < 0) y1 = y; y2 = y; }
+  }
+  for (let x = 0; x < IN; x++) {
+    let n = 0;
+    for (let y = 0; y < IN; y++) n += mask[y * IN + x];
+    if (n >= 2) { if (x1 < 0) x1 = x; x2 = x; }
+  }
+  const frac = count / (IN * IN);
+  const vext = y1 < 0 ? 0 : (y2 - y1 + 1) / IN;
+  const hext = x1 < 0 ? 0 : (x2 - x1 + 1) / IN;
+  const z = Math.min(frac / 0.05, vext / 0.45, hext / 0.25);
+  const occ = z >= 1;
+  const occConf = z === 0 ? 1 : Math.min(1, Math.abs(Math.log2(z)) / 0.9);
+  let body: RGB | null = null;
+  let sil: Sil | null = null;
+  if (occ) {
+    const area = solidArea(mask);
+    body = bodyColour(img, x0 + IN0, y0 + IN0, area, mask, tone);
+    sil = normSil(area);
+  }
+  return { bg, z, occ, occConf, body, lum: 0, sil };
+}
+
+/** White pieces on nearly white squares: look closer where the board is plain enough for that. */
+function findFaint(img: Img, squares: SquareInfo[], ground: Ground) {
+  if (Math.max(...ground.grain) > PLAIN) return; // wood, marble and the like show such faint differences everywhere
+  const d = img.data;
+  const empty = squares.flatMap((s, i) => (s.occ ? [] : [i]));
+  const faint = empty.map((i) => {
+    const { bg } = squares[i];
+    const x0 = (i & 7) * SQ + IN0, y0 = (i >> 3) * SQ + IN0;
+    let inside = 0, edge = 0;
+    for (let y = 0; y < IN; y++) for (let x = 0; x < IN; x++) {
+      const k = ((y0 + y) * img.width + x0 + x) * 4;
+      if (Math.max(Math.abs(d[k] - bg[0]), Math.abs(d[k + 1] - bg[1]), Math.abs(d[k + 2] - bg[2])) <= FAINT) continue;
+      inside++;
+      if (x < 2 || y < 2 || x >= IN - 2) edge++; // (pieces may stand on the lower edge)
+    }
+    return { i, inside: inside / (IN * IN), edge: edge / (IN * 6) };
+  });
+  if (faint.filter((f) => f.inside < 0.01).length < empty.length * 0.6) return;
+  for (const f of faint) {
+    if (f.inside < 0.05 || f.edge > 0.1) continue;
+    const s = lookAt(img, f.i, squares[f.i].bg, ground, 'all');
+    if (s.occ) squares[f.i] = s;
+  }
+  const looked = new Set(empty);
+  squares.forEach((s, i) => { if (s.occ && !looked.has(i)) squares[i] = lookAt(img, i, s.bg, ground, 'beyond'); });
+}
+
+export function analyzeBoard(img: Img, known?: Split): BoardObs {
+  const bgs = Array.from({ length: 64 }, (_, i) => ringColor(img, (i & 7) * SQ, (i >> 3) * SQ, SQ));
+  const ground = readGround(img, bgs);
+  // a very wide piece covers the rim, where the colour of a square is measured: then the corners show it
+  if (Math.max(...ground.grain) <= PLAIN) bgs.forEach((bg, i) => {
+    const usual = ground.usual[shade(i)];
+    if (tint(bg, usual) <= GLOW && far(cornerColor(img, (i & 7) * SQ, (i >> 3) * SQ), usual) <= PLAIN) bgs[i] = usual;
+  });
+  const squares = bgs.map((bg, i) => lookAt(img, i, bg, ground));
+  findFaint(img, squares, ground);
   const checker = checkerScore(img, { x: 0, y: 0, size: CROP }, bgs);
 
-  // colour threshold: 2-means over occupied squares' tone
-  const lums = squares.filter((s) => s.occ).map((s) => s.lum);
-  let threshold = fixedThreshold ?? 0;
-  if (fixedThreshold === undefined && lums.length >= 2) {
-    let c1 = Math.min(...lums), c2 = Math.max(...lums);
-    for (let it = 0; it < 12; it++) {
-      const g1 = lums.filter((l) => Math.abs(l - c1) <= Math.abs(l - c2));
-      const g2 = lums.filter((l) => Math.abs(l - c1) > Math.abs(l - c2));
-      if (!g1.length || !g2.length) break;
-      c1 = g1.reduce((a, b) => a + b, 0) / g1.length;
-      c2 = g2.reduce((a, b) => a + b, 0) / g2.length;
-    }
-    if (c2 - c1 > 0.6) threshold = Math.max(-0.5, Math.min(0.5, (c1 + c2) / 2));
+  const split = known ?? splits(squares)[0];
+  return withSplit({ squares, checker, split, chars: '', confidence: 0, uncertain: 0, fit: 1 }, split);
+}
+
+// ------------------------------------------------------------------ which side is a piece on?
+const unit = (c: RGB): RGB => { const n = Math.hypot(...c) || 1; return [c[0] / n, c[1] / n, c[2] / n]; };
+const minus = (a: RGB, b: RGB): RGB => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mean = (list: RGB[]): RGB => [0, 1, 2].map((k) => list.reduce((s, c) => s + c[k], 0) / (list.length || 1)) as RGB;
+const lightness = (list: RGB[]) => lum(...mean(list));
+const SCALE = 128 * Math.sqrt(3); // so that greys go from -1 (black) to 1 (white)
+/** Difference between two colours, on the same scale. */
+export const colourGap = (a: RGB, b: RGB) => Math.hypot(...minus(a, b)) / SCALE;
+const level = (c: RGB, dir: RGB) => ((c[0] - 128) * dir[0] + (c[1] - 128) * dir[1] + (c[2] - 128) * dir[2]) / SCALE;
+const DIRS = ([[1, 1, 1], [1, 0, -1], [-1, 2, -1]] as RGB[]).map(unit); // brightness, warm against cold, green against purple
+
+/** The direction from one to the other of the two groups that the colours fall into. */
+function towards(list: RGB[]): RGB {
+  let a = list[0], b = list[0];
+  for (const p of list) for (const q of list) if (colourGap(p, q) > colourGap(a, b)) { a = p; b = q; }
+  for (let round = 0; round < 4; round++) {
+    const nearA = list.filter((c) => colourGap(c, a) <= colourGap(c, b)), nearB = list.filter((c) => colourGap(c, a) > colourGap(c, b));
+    if (!nearA.length || !nearB.length) break;
+    a = mean(nearA); b = mean(nearB);
   }
+  return unit(minus(b, a));
+}
+
+/**
+ * Possible ways to split the pieces into a light and a dark side, likeliest first: gaps between
+ * their colours. `clear`: how big the gap is, on its own and as a share of all differences. The
+ * clearest is nearly always right, but a white queen drawn with thick black lines can stand alone
+ * between the two groups.
+ */
+export function splits(squares: SquareInfo[]): (Split & { clear: number })[] {
+  const bodies = squares.flatMap((s) => (s.body ? [s.body] : []));
+  const found: (Split & { clear: number; gap: number; sides: string })[] = [];
+  if (bodies.length) [...DIRS, towards(bodies)].forEach((dir, n) => {
+    const levels = bodies.map((c) => level(c, dir)), sorted = [...levels].sort((a, b) => a - b);
+    for (let i = 1; i < sorted.length; i++) {
+      const gap = sorted[i] - sorted[i - 1];
+      if (gap < 0.12) continue;
+      const at = (sorted[i] + sorted[i - 1]) / 2;
+      const down = lightness(bodies.filter((_, k) => levels[k] > at)) < lightness(bodies.filter((_, k) => levels[k] <= at));
+      const sides = levels.map((l) => ((l > at) !== down ? 'w' : 'b')).join('');
+      const clear = (gap / (sorted[sorted.length - 1] - sorted[0])) * Math.min(1, gap / 0.5) * (n ? 0.8 : 1);
+      const split = { dir: down ? (dir.map((v) => -v) as RGB) : dir, at: down ? -at : at };
+      const same = found.find((f) => f.sides === sides);
+      if (!same) found.push({ ...split, clear, gap, sides });
+      else {
+        same.clear = Math.max(same.clear, clear);
+        if (gap > same.gap) Object.assign(same, split, { gap });
+      }
+    }
+  });
+  return found.length ? found.sort((a, b) => b.clear - a.clear).slice(0, 4) : [{ dir: DIRS[0], at: 0, clear: 0 }];
+}
+
+/** The split that keeps these two groups furthest apart, or null when their colours don't differ enough. */
+export function splitBetween(light: RGB[], dark: RGB[]): Split | null {
+  if (!light.length || !dark.length) return null;
+  let best: Split | null = null, most = 0.2;
+  for (const dir of [unit(minus(mean(light), mean(dark))), ...DIRS, ...DIRS.map((d) => d.map((v) => -v) as RGB)]) {
+    const low = Math.min(...light.map((c) => level(c, dir))), high = Math.max(...dark.map((c) => level(c, dir)));
+    if (low - high >= most) { most = low - high; best = { dir, at: (low + high) / 2 }; }
+  }
+  return best;
+}
+/** Clearly lighter, so that nobody could mix up which side is White. */
+export const isLighter = (a: RGB[], b: RGB[]) => lightness(a) > lightness(b) + 10;
+
+/** The same observation with another split into light and dark pieces. */
+export function withSplit(obs: BoardObs, split: Split): BoardObs {
   let chars = '';
   let confSum = 0, uncertain = 0;
+  const squares = obs.squares.map((s) => (s.body ? { ...s, lum: level(s.body, split.dir) } : s));
   for (const s of squares) {
     let ch: string, conf: number;
     if (!s.occ) { ch = '.'; conf = s.occConf; }
     else {
-      const colConf = Math.min(1, Math.abs(s.lum - threshold) / 0.3);
+      const colConf = Math.min(1, Math.abs(s.lum - split.at) / 0.3);
       conf = Math.min(s.occConf, colConf);
-      ch = s.lum > threshold ? 'w' : 'b';
+      ch = s.lum > split.at ? 'w' : 'b';
     }
     if (conf < 0.3) { ch = '?'; uncertain++; }
     chars += ch;
     confSum += conf;
   }
-  const quality = checker.valid ? Math.min(1, checker.score / 6) : 0;
-  return { squares, checker, threshold, chars, confidence: (confSum / 64) * (0.6 + 0.4 * quality), uncertain };
+  const quality = obs.checker.valid ? Math.min(1, obs.checker.score / 6) : 0;
+  return { ...obs, squares, split, chars, uncertain, confidence: (confSum / 64) * (0.6 + 0.4 * quality) };
 }
 
 // ------------------------------------------------------------------ piece type suggestions
 export type PType = 'p' | 'n' | 'b' | 'r' | 'q' | 'k';
-export interface Ref { type: PType; sil: Sil; weight: number }
+export interface Ref { type: PType; sil: Sil; weight: number; set: string }
 
-function silDist(a: Sil, b: Sil): number {
+export function silDist(a: Sil, b: Sil): number {
   let inter = 0, uni = 0;
   for (let i = 0; i < a.grid.length; i++) {
     const x = a.grid[i], y = b.grid[i];

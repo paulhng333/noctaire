@@ -22,18 +22,25 @@ browser — no button to press, no account, no server, no limits.
 
 Everything runs locally in the page; frames are never stored, recorded or uploaded.
 
-1. **Board detection** — long horizontal/vertical edges are grouped into evenly spaced line families; candidate squares are verified by the alternating checker pattern. Works with any colours, sizes, borders and coordinates, flipped or not. If several boards are visible, drag a square around the right one in the preview.
-2. **Square reading** — each square's background is estimated from its rim; a piece is whatever differs from it. Piece colour comes from the solid interior of the piece (thin outlines and engraving lines are ignored). Unclear squares are marked "?".
+1. **Board detection** — long horizontal/vertical edges are grouped into evenly spaced line families; candidate squares are verified by the alternating checker pattern. If wood grain or soft borders hide the edges, the search is repeated at half the size. Works with any colours, sizes, borders and coordinates, flipped or not. If several boards are visible, drag a square around the right one in the preview.
+   Before every reading the crop is snapped exactly onto the squares, so a scrolled, zoomed or moved page can't shift it by part of a square.
+2. **Square reading** — each square's background is estimated from its rim; a piece is whatever differs from it by more than the board itself varies (wood grain, marble veins). Outlines and engraving lines don't count for the colour of a piece, only its filling does. The two sides are told apart by the widest gap between those colours, usually in brightness, but silver against gold or yellow against grey works too. Pieces that sit between the two groups are marked as doubtful, unclear squares as "?".
 3. **Move detection** — a change is only accepted after it has been stable for 3 frames (animations, drags and highlights are ignored). It must be explained by exactly one legal move (or two quick moves, or a takeback). Anything else is reported as out of sync and nothing changes: moves are never guessed.
-4. **Unknown positions** — piece types are suggested by comparing silhouettes with reference sets and pieces learned from the current game; the position is shown in the board editor with doubtful squares highlighted and must be confirmed before tracking starts.
+4. **Unknown positions** — all pieces are named together (`src/pieces.ts`): outlines are compared with eleven reference sets and with the pieces learned from the current game, and chess common sense does the rest (one king per side, equal shapes are equal pieces, pawns are the smallest, only knights are lopsided, both kings can't be in check). The position is shown in the board editor with doubtful squares highlighted and must be confirmed before tracking starts.
 
-Fair play: the feature is meant for your own analysis, replays, videos and training. It is visible only inside Noctaire (no overlay, no hidden mode) and requires an explicit acknowledgement. Don't use it during games against other people.
+Fair play: every time you share, Live asks what it is. For your own board, a bot, a puzzle or a video the best move appears right away. For a game against a person, friends included, Noctaire only follows along: no engine runs and nothing is shown until the game is over, then you get the full analysis. That stays so when sharing ends early, in the other modes and after reloading the page. It ends with checkmate, stalemate or a dead position on the board, or when you press *Game over: show analysis*. It is visible only inside Noctaire (no overlay, no hidden mode).
 
 Tests (need Playwright + Chromium; `npm run dev` running):
 
 ```bash
-xvfb-run -a node tests/live-e2e.cjs        # real tab capture of tests/fakesite.html, moves, takeback, desync, promotion, stop
-node tests/recognition-bench.cjs           # 18 piece sets × themes/sizes/flip/borders (extra sets go in tests/sets/<name>/, not shipped)
+xvfb-run -a node tests/live-e2e.cjs        # real tab capture of tests/fakesite.html: moves, takeback, desync, promotion, games between people, stop; a, b or c = one part
+xvfb-run -a node tests/live-shift.cjs      # real tab capture while the page scrolls, moves or zooms
+node tests/recognition-bench.cjs           # 26 piece sets × themes/sizes/flip/borders (extra sets go in tests/sets/<name>/, not shipped); 1/3 = first third
+node tests/pieces-bench.cjs                # naming the pieces of sets that are not among the references
+node tests/colors-bench.cjs                # telling White from Black in 21 pairs of colours; 1/4 = first quarter
+node tests/start-bench.cjs                 # the start position against shuffled ones (Chess960); 1/4 = first quarter
+node tests/snap-bench.cjs                  # reading from a crop that is off by part of a square
+node tests/boards-bench.cjs                # wood, marble, woven boards (pictures go in tests/boards/, not shipped)
 ```
 
 ## Develop
@@ -53,5 +60,5 @@ npm run build    # static site in dist/
 - Stockfish / stockfish.js: GPL-3.0
 - chess.js: BSD-2-Clause
 - Pieces: "cburnett" by Colin M.L. Burnett, CC BY-SA 3.0 / GPLv2+
-- Recognition reference pieces (not displayed): "merida" by Armando Hernandez Marroquin (GPLv2+), "chessnut" by Alexis Luengas (Apache-2.0), "mpchess" by Maxime Chupin (GPLv3+)
+- Recognition reference pieces (only their outlines are used, they are never displayed): see `ref-pieces/README.md`
 - Fonts: Inter, Instrument Serif — SIL Open Font License

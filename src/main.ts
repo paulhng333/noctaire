@@ -88,6 +88,11 @@ let startFen = START;
 let line: Move[] = [];
 let ply = 0;
 let game = new Chess();
+// Live, a game between people: Noctaire only follows along. No engine runs and nothing about the
+// position is shown until that game is over, also when sharing ends or the page is reloaded before.
+let sharingPerson = false; // such a game is being shared right now
+let followed = false; // the game on the board was read from there and isn't over
+const watching = () => sharingPerson || followed;
 
 function replay(upTo: number) {
   const g = new Chess(startFen);
@@ -96,11 +101,11 @@ function replay(upTo: number) {
 }
 
 function persistGame() {
-  store.set('game', { startFen, moves: line.map((m) => m.lan), ply });
+  store.set('game', { startFen, moves: line.map((m) => m.lan), ply, followed });
 }
 
 function restoreGame() {
-  const s = store.get<{ startFen: string; moves: string[]; ply: number }>('game');
+  const s = store.get<{ startFen: string; moves: string[]; ply: number; followed?: boolean }>('game');
   if (!s) return;
   try {
     const g = new Chess(s.startFen);
@@ -109,6 +114,7 @@ function restoreGame() {
     startFen = s.startFen;
     line = moves;
     ply = Math.min(Math.max(0, s.ply | 0), moves.length);
+    followed = !!s.followed;
   } catch {
     startFen = START;
     line = [];
@@ -132,6 +138,7 @@ function gameOver(g: Chess): { title: string; sub: string; score: number } | nul
   }
   if (g.isStalemate()) return { title: 'Stalemate', sub: 'Draw', score: 50 };
   if (g.isInsufficientMaterial()) return { title: 'Draw', sub: 'Insufficient material', score: 50 };
+  if (watching()) return null; // the other draws only count once a player claims them
   if (g.isThreefoldRepetition()) return { title: 'Draw', sub: 'Threefold repetition', score: 50 };
   if (g.isDrawByFiftyMoves()) return { title: 'Draw', sub: 'Fifty-move rule', score: 50 };
   return null;
@@ -225,6 +232,10 @@ function applyMove(m: { from: Square; to: Square; promotion?: PieceSymbol }, det
 
 // ---------------------------------------------------------------- main refresh
 function refresh(animate = true) {
+  if (followed && gameOver(replay(line.length))) {
+    endFollowing('The game is over, so sharing has stopped. The analysis is running.');
+    return;
+  }
   board.cancelPromotion();
   board.setOrientation(settings.side);
   board.setPosition(game.board(), animate);
@@ -247,7 +258,7 @@ function refresh(animate = true) {
   }
   board.hideResult();
 
-  if (settings.mode === 'play' && game.turn() !== settings.side && ply === line.length) {
+  if (!watching() && settings.mode === 'play' && game.turn() !== settings.side && ply === line.length) {
     engine.cancel();
     void opponentMove(token);
     renderAnalysis();
@@ -256,7 +267,20 @@ function refresh(animate = true) {
   startAnalysis(token);
 }
 
+/** A game between people is over: from now on it may be analysed. */
+function endFollowing(msg: string) {
+  sharingPerson = followed = false;
+  if (live.active) live.stop(msg);
+  persistGame();
+  refresh(false);
+}
+
 function startAnalysis(token: number) {
+  if (watching()) {
+    engine.cancel();
+    renderAnalysis();
+    return;
+  }
   const fen = game.fen();
   const target = Math.min(40, settings.depth + extraDepth);
   renderAnalysis();
@@ -384,7 +408,7 @@ function scheduleRender() {
   });
 }
 
-const hintsVisible = () => settings.mode === 'analyze' || settings.hints;
+const hintsVisible = () => !watching() && (settings.mode !== 'play' || settings.hints);
 
 function renderAnalysis() {
   const strip = $('#bestmove');
@@ -431,6 +455,10 @@ function renderAnalysis() {
     strip.dataset.state = 'over';
     stripState = `<div class="bm-label">Game over</div><div class="bm-main"><div class="bm-san serif">${over.title}</div><div class="bm-words">${over.sub}</div></div>
       <button class="btn btn-accent bm-play" data-act="new">${icons.restart}<span>New game</span></button>`;
+  } else if (watching()) {
+    strip.dataset.state = 'hidden';
+    stripState = `<div class="bm-label">${sharingPerson ? 'Following the game' : 'Game against a person'} · ${SIDE[turn]} to move</div><div class="bm-main"><div class="bm-words">No hints yet.</div></div>
+      <button class="btn bm-play" data-act="game-over">${icons.eye}<span>Game over: show analysis</span></button>`;
   } else if (engineState === 'error') {
     strip.dataset.state = 'error';
     stripState = `<div class="bm-label">Engine unavailable</div><div class="bm-main"><div class="bm-words">Stockfish could not start in this browser. Please update your browser and reload.</div></div>`;
@@ -461,6 +489,8 @@ function renderAnalysis() {
   }
 
   // ---- side panel analysis
+  document.body.classList.toggle('live-watch', watching());
+  for (const id of ['#btn-reanalyze', '#btn-deeper']) $<HTMLButtonElement>(id).disabled = watching();
   const evalEl = $('#eval-big');
   const verdictEl = $('#eval-verdict');
   const statsEl = $('#eval-stats');
@@ -474,7 +504,7 @@ function renderAnalysis() {
     statsEl.textContent = `Depth ${a!.info.depth}${a!.done ? '' : ' / ' + a!.target} · ${fmtNodes(a!.info.nodes)} nodes · ${fmtNodes(a!.info.nps)}/s`;
   } else {
     evalEl.textContent = '—';
-    verdictEl.textContent = opponentThinking ? 'Stockfish is thinking' : engineState === 'loading' ? 'Starting engine…' : hintsVisible() ? 'Calculating…' : 'Hints hidden';
+    verdictEl.textContent = watching() ? 'Analysis after the game' : opponentThinking ? 'Stockfish is thinking' : engineState === 'loading' ? 'Starting engine…' : hintsVisible() ? 'Calculating…' : 'Hints hidden';
     statsEl.textContent = '';
   }
 
@@ -495,7 +525,7 @@ function renderAnalysis() {
     });
   }
   if (linesEl.dataset.html !== lh) {
-    linesEl.innerHTML = lh || `<li class="ln-empty">${over ? 'No analysis — the game is over.' : opponentThinking ? 'Waiting for Stockfish’s move…' : !hintsVisible() ? 'Hints are hidden in play mode.' : 'Lines appear here as Stockfish calculates.'}</li>`;
+    linesEl.innerHTML = lh || `<li class="ln-empty">${over ? 'No analysis — the game is over.' : opponentThinking ? 'Waiting for Stockfish’s move…' : watching() ? 'Every move is noted. The lines appear when the game is over.' : !hintsVisible() ? 'Hints are hidden in play mode.' : 'Lines appear here as Stockfish calculates.'}</li>`;
     linesEl.dataset.html = lh;
   }
   renderStatus();
@@ -618,7 +648,8 @@ function replayTurn(p: number): Color {
   return p % 2 === 0 ? t : t === 'w' ? 'b' : 'w';
 }
 
-function newGame(fen = START, moves: Move[] = []) {
+function newGame(fen = START, moves: Move[] = [], follow = false) {
+  followed = follow;
   startFen = fen;
   line = moves;
   ply = moves.length;
@@ -639,7 +670,7 @@ function setSide(c: Color) {
 
 function setMode(m: Mode) {
   if (settings.mode === m) return;
-  if (settings.mode === 'live' && live.running) live.stop();
+  if (live.active) live.stop();
   settings.mode = m;
   saveSettings();
   renderSettingsUi();
@@ -694,6 +725,9 @@ document.addEventListener('click', (e) => {
         break;
       case 'new':
         newGame();
+        break;
+      case 'game-over':
+        endFollowing('Good game! The analysis is running. Step through the moves to see where it turned.');
         break;
     }
     return;
@@ -1031,8 +1065,16 @@ const live = new LiveRecognizer(
       settings.side = orientation;
       saveSettings();
       renderSettingsUi();
-      if (fen) newGame(fen);
-      else refresh(false);
+      if (fen) {
+        newGame(fen, [], sharingPerson);
+        return;
+      }
+      // the position that is already here, so also the same game
+      followed ||= sharingPerson;
+      ply = line.length;
+      game = replay(ply);
+      persistGame();
+      refresh(false);
     },
     confirm(cells: Cell[], turn, uncertain, done) {
       ed.cells = cells.map((c) => (c ? { ...c } : null));
@@ -1044,6 +1086,12 @@ const live = new LiveRecognizer(
       if (!d.open) openDialog('dlg-setup');
     },
     askPromotion: (to, color) => board.askPromotion(to, color),
+    dismiss() {
+      board.cancelPromotion();
+      if (!ed.live) return;
+      ed.live = null;
+      ($('#dlg-setup') as HTMLDialogElement).close();
+    },
     onStatus: () => renderLive(),
   },
   $('#live-canvas') as HTMLCanvasElement,
@@ -1057,8 +1105,10 @@ let liveRenderKey = '';
 function renderLive() {
   const st = live.status;
   const on = live.running;
+  const inside = $(on ? '#live-off' : '#live-on').contains(document.activeElement);
   $('#live-off').hidden = on;
   $('#live-on').hidden = !on;
+  if (inside) $(on ? '#live-stop' : '#live-kind-now').focus(); // keep the keyboard's place
   const pill = $('#live-pill');
   pill.dataset.s = st;
   pill.textContent = LIVE_LABEL[st] ?? st;
@@ -1081,29 +1131,37 @@ function renderLive() {
   }
   $<HTMLButtonElement>('#live-resync').disabled = !live.rect;
   document.body.classList.toggle('live-on', on);
+  if (st === 'off' && sharingPerson) {
+    sharingPerson = false; // the game may go on without us, see `followed`
+    refresh(false);
+  }
 }
 
 function initLiveSupport() {
   const sup = screenCaptureSupport();
   const startBtn = $<HTMLButtonElement>('#live-start');
-  const ack = $<HTMLInputElement>('#live-ack');
-  ack.checked = !!store.get<boolean>('live-ack');
+  const kinds = [...document.querySelectorAll<HTMLInputElement>('[name="live-kind"]')];
   if (!sup.ok) {
     startBtn.hidden = true;
-    $('#live-ack-row').hidden = true;
+    $('#live-kind').hidden = true;
     const u = $('#live-unsupported');
     u.hidden = false;
     u.textContent = sup.reason;
   }
-  const sync = () => (startBtn.disabled = !ack.checked);
-  sync();
-  ack.addEventListener('change', () => {
-    store.set('live-ack', ack.checked);
-    sync();
-  });
-  startBtn.onclick = () => {
-    if (!ack.checked) return;
-    void live.start();
+  // asked anew for every sharing: today it's a bot, tomorrow a game against a person
+  const reset = () => {
+    for (const k of kinds) k.checked = false;
+    startBtn.disabled = true;
+  };
+  reset();
+  for (const k of kinds) k.addEventListener('change', () => (startBtn.disabled = false));
+  startBtn.onclick = async () => {
+    const kind = kinds.find((k) => k.checked)?.value;
+    if (!kind || live.active) return;
+    sharingPerson = kind === 'person';
+    refresh(false);
+    await live.start();
+    if (live.running) reset();
   };
 }
 initLiveSupport();
@@ -1140,8 +1198,8 @@ $('#live-resync').onclick = () => live.resync();
     s = null;
     sel.hidden = true;
     if (size < 24) return;
-    const k = cv.width / cv.getBoundingClientRect().width / Math.min(2, window.devicePixelRatio || 1);
-    live.selectRegion(x * k, y * k, size * k, size * k);
+    const r = cv.getBoundingClientRect(), kx = cv.width / r.width, ky = cv.height / r.height;
+    live.selectRegion(x * kx, y * ky, size * kx, size * ky);
   });
 }
 
@@ -1178,7 +1236,7 @@ document.addEventListener('paste', (e) => {
     void readScreenshot(f);
   }
 });
-window.addEventListener('pagehide', () => live.running && live.stop());
+window.addEventListener('pagehide', () => live.active && live.stop());
 renderLive();
 
 // ---------------------------------------------------------------- boot

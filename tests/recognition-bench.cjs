@@ -3,8 +3,8 @@
 const { chromium } = require('playwright');
 const { Chess } = require('chess.js');
 const BASE = process.env.BASE || 'http://localhost:5173';
-const REF = ['cburnett', 'merida', 'chessnut', 'mpchess'];
-const HELD_OUT = ['staunty', 'california', 'cardinal', 'maestro', 'alpha', 'companion', 'leipzig', 'tatiana', 'gioco', 'fresca', 'pirouetti', 'celtic', 'fantasy', 'spatial'];
+const REF = ['cburnett', 'merida', 'chessnut', 'mpchess', 'celtic', 'fantasy', 'spatial'];
+const HELD_OUT = ['staunty', 'california', 'cardinal', 'maestro', 'alpha', 'companion', 'leipzig', 'tatiana', 'gioco', 'fresca', 'pirouetti', 'caliente', 'chessboart', 'cooke', 'dubrovny', 'icpieces', 'kiwen-suwi', 'reillycraig', 'riohacha'];
 const THEMES = [
   ['ebecd0', '779556'], ['f0d9b5', 'b58863'], ['dee3e6', '8ca2ad'], ['eae9d2', '4b7399'],
   ['e8e9b7', '6f8f72'], ['f0f1f0', 'c4c7cc'], ['ffffdd', '86a666'], ['d9d9d9', '7a7a7a'],
@@ -16,7 +16,9 @@ const FENS = [
   '8/5k2/3p4/1p1Pp2p/pP2Pp1P/P4P1K/8/8 b - - 99 50',
   'r2qr1k1/1b1nbppp/p2p1n2/1p2p3/3PP3/1BP2N1P/PP1N1PP1/R1BQR1K1 w - - 2 12',
 ];
-const sets = [...REF, ...HELD_OUT];
+// node tests/recognition-bench.cjs [part/parts]: the parts may run side by side; SET=name for a single set
+const [part, parts] = (process.argv[2] || '1/1').split('/').map(Number);
+const sets = process.env.SET ? [process.env.SET] : [...REF, ...HELD_OUT].filter((_, i) => i % parts === part - 1);
 function expected(fen, flip) {
   const b = new Chess(fen).board();
   let key = '';
@@ -82,7 +84,7 @@ function expected(fen, flip) {
         const ok = c && c.color + c.type === exp.cells[j];
         if (ok) tOk++;
         else if (unS.has(j)) flagged++;
-        else silentWrong++;
+        else { silentWrong++; (row.wrongTypes = row.wrongTypes || []).push(`${j}:${exp.cells[j]}>${c ? c.color + c.type : '-'}`); }
       }
       row.typeAcc = tN ? (tOk / tN) : 1; row.typeFlagged = flagged; row.typeSilentWrong = silentWrong;
       row.conf = res.confidence.toFixed(2);
@@ -103,7 +105,7 @@ function expected(fen, flip) {
   };
   summarize(rows.filter((r) => r.ref), 'Reference sets');
   summarize(rows.filter((r) => !r.ref), 'Unseen sets   ');
-  for (const r of rows) if (!r.detected || r.sqWrong || r.sqUnc > 0 || +r.rectErr > 3) console.log('  ', JSON.stringify(r));
+  for (const r of rows) if (!r.detected || r.sqWrong || r.sqUnc > 0 || +r.rectErr > 3 || r.typeSilentWrong) console.log('  ', JSON.stringify(r));
   const perSet = {};
   for (const r of det) { perSet[r.set] = perSet[r.set] || []; perSet[r.set].push((r.typeAcc * 100).toFixed(0)); }
   console.log('type accuracy per set:', JSON.stringify(perSet));
