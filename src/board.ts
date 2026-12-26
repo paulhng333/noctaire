@@ -202,6 +202,7 @@ export class Board {
   }
 
   askPromotion(to: Square, color: Color): Promise<PieceSymbol | null> {
+    this.cancelPromotion(); // one question at a time
     const [x, y] = this.xy(to);
     const dir = y === 0 ? 1 : -1;
     const types: PieceSymbol[] = ['q', 'n', 'r', 'b'];

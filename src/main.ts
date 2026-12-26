@@ -232,7 +232,8 @@ function applyMove(m: { from: Square; to: Square; promotion?: PieceSymbol }, det
 
 // ---------------------------------------------------------------- main refresh
 function refresh(animate = true) {
-  if (followed && gameOver(replay(line.length))) {
+  // (a mate tried out by hand doesn't end the real game)
+  if (followed && (!line.length || detectedMoves.has(line[line.length - 1])) && gameOver(replay(line.length))) {
     endFollowing('The game is over, so sharing has stopped. The analysis is running.');
     return;
   }
@@ -267,10 +268,36 @@ function refresh(animate = true) {
   startAnalysis(token);
 }
 
+/** Can the game on the board have gone on to this position? (Not every such position can be reached,
+ *  but one that can't is surely from another game.) A start position is always a new game. */
+function goesOnTo(fen: string): boolean {
+  const men = (f: string) => [...f.split(' ')[0].replace(/\//g, '').replace(/\d/g, (d) => '.'.repeat(+d))]
+    .flatMap((ch, i) => (ch === '.' ? [] : [{ type: ch.toLowerCase(), white: ch < 'a', x: i & 7, y: i >> 3 }]));
+  if (fen.split(' ')[0] === START.split(' ')[0]) return false;
+  const now = men(fen);
+  // (the last moves may have been taken back)
+  for (let back = 0; back <= Math.min(4, line.length); back++) {
+    const before = men(replay(line.length - back).fen());
+    if ([true, false].every((white) => {
+      const a = before.filter((m) => m.white === white), b = now.filter((m) => m.white === white);
+      const count = (l: typeof a, type: string) => l.filter((m) => m.type === type).length;
+      const promoted = [...'nbrq'].reduce((n, type) => n + Math.max(0, count(b, type) - count(a, type)), 0);
+      return b.length <= a.length && promoted <= count(a, 'p') - count(b, 'p') &&
+        b.every((m) => m.type !== 'p' || a.some((o) => o.type === 'p' && Math.abs(o.x - m.x) <= (white ? o.y - m.y : m.y - o.y)));
+    })) return true;
+  }
+  return false;
+}
+
 /** A game between people is over: from now on it may be analysed. */
 function endFollowing(msg: string) {
   sharingPerson = followed = false;
   if (live.active) live.stop(msg);
+  if (settings.mode === 'play') { // it is there to be looked at, not to be played on against Stockfish
+    settings.mode = 'analyze';
+    saveSettings();
+    renderSettingsUi();
+  }
   persistGame();
   refresh(false);
 }
@@ -408,6 +435,7 @@ function scheduleRender() {
   });
 }
 
+const gameOverButton = `<button class="btn bm-play" data-act="game-over">${icons.eye}<span>Game over: show analysis</span></button>`;
 const hintsVisible = () => !watching() && (settings.mode !== 'play' || settings.hints);
 
 function renderAnalysis() {
@@ -454,11 +482,11 @@ function renderAnalysis() {
   if (over) {
     strip.dataset.state = 'over';
     stripState = `<div class="bm-label">Game over</div><div class="bm-main"><div class="bm-san serif">${over.title}</div><div class="bm-words">${over.sub}</div></div>
-      <button class="btn btn-accent bm-play" data-act="new">${icons.restart}<span>New game</span></button>`;
+      ${watching() ? gameOverButton : `<button class="btn btn-accent bm-play" data-act="new">${icons.restart}<span>New game</span></button>`}`;
   } else if (watching()) {
     strip.dataset.state = 'hidden';
     stripState = `<div class="bm-label">${sharingPerson ? 'Following the game' : 'Game against a person'} · ${SIDE[turn]} to move</div><div class="bm-main"><div class="bm-words">No hints yet.</div></div>
-      <button class="btn bm-play" data-act="game-over">${icons.eye}<span>Game over: show analysis</span></button>`;
+      ${gameOverButton}`;
   } else if (engineState === 'error') {
     strip.dataset.state = 'error';
     stripState = `<div class="bm-label">Engine unavailable</div><div class="bm-main"><div class="bm-words">Stockfish could not start in this browser. Please update your browser and reload.</div></div>`;
@@ -1045,17 +1073,21 @@ const live = new LiveRecognizer(
   {
     base: BASE,
     game: () => replay(line.length),
-    lastMoveDetected: () => line.length > 0 && detectedMoves.has(line[line.length - 1]),
+    detectedAtEnd() {
+      let n = 0;
+      while (n < line.length && detectedMoves.has(line[line.length - 1 - n])) n++;
+      return n;
+    },
     applyDetected(moves) {
+      followed ||= sharingPerson; // also after “New game” or another position in between
       if (ply !== line.length) {
         ply = line.length;
         game = replay(ply);
       }
       for (const m of moves) applyMove(m, true);
     },
-    undoLast() {
-      if (!line.length) return;
-      line = line.slice(0, -1);
+    undoLast(n) {
+      line = line.slice(0, Math.max(0, line.length - n));
       ply = Math.min(ply, line.length);
       game = replay(ply);
       persistGame();
@@ -1066,7 +1098,7 @@ const live = new LiveRecognizer(
       saveSettings();
       renderSettingsUi();
       if (fen) {
-        newGame(fen, [], sharingPerson);
+        newGame(fen, [], sharingPerson || (followed && goesOnTo(fen)));
         return;
       }
       // the position that is already here, so also the same game

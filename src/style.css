@@ -195,6 +195,8 @@ a:hover { text-decoration: underline; }
   background: conic-gradient(var(--dark) 0 90deg, var(--light) 90deg 180deg, var(--dark) 180deg 270deg, var(--light) 270deg) 0 0 / 25% 25%;
   transition: background 0.3s;
 }
+/* while Live looks at the screen: a pattern too faint to see, by which it knows our own boards (see markOwn) */
+.b-squares::after, .ed-board::after { content: ''; position: absolute; inset: 0; background: var(--own-mark, none) 0 0 / 100% 100%; pointer-events: none; }
 .b-hl, .b-pieces, .b-coords { position: absolute; inset: 0; }
 .b-hl > div { position: absolute; left: 0; top: 0; width: 12.5%; height: 12.5%; }
 .hl-last { background: var(--hl-last); }
@@ -526,7 +528,7 @@ dialog::backdrop { background: rgba(4, 5, 8, 0.6); backdrop-filter: blur(5px); -
 
 .ed-layout { display: grid; grid-template-columns: minmax(0, 360px) 1fr; gap: 20px; align-items: start; }
 .ed-board {
-  display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1;
+  position: relative; display: grid; grid-template-columns: repeat(8, 1fr); aspect-ratio: 1;
   border-radius: 8px; overflow: hidden; box-shadow: 0 0 0 1px var(--line-2);
   touch-action: manipulation;
 }

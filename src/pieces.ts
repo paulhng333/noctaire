@@ -9,7 +9,8 @@
 // would cost says how sure we can be about each piece.
 import { silDist, colourGap, IN, type PType, type Ref, type RGB, type Sil } from './vision';
 
-export interface Item { sil: Sil; color: 'w' | 'b'; body: RGB | null; j: number } // body: colour on screen, j: square, a8 = 0 .. h1 = 63
+// body: colour on screen, j: square, a8 = 0 .. h1 = 63, veiled: an arrow lies over it, so outline and side are just a guess
+export interface Item { sil: Sil; color: 'w' | 'b'; body: RGB | null; j: number; veiled?: boolean }
 export interface Labelling { types: PType[]; sure: boolean[]; cost: number }
 
 const TYPES: PType[] = ['p', 'n', 'b', 'r', 'q', 'k'];
@@ -179,10 +180,11 @@ export function labelPieces(items: Item[], refs: Ref[], legal: (types: PType[]) 
   const twin = items.map((a, i) => Math.max(0, ...items.map((b, k) => (i !== k && a.color === b.color ? alike[i][k] : 0))));
   const sides = (['w', 'b'] as const).map((c) => items.flatMap((it, i) => (it.color === c ? [i] : [])));
 
-  // 3) the cost of a complete labelling
-  const total = (kinds: number[]): number => {
+  // 3) the cost of a complete labelling (`strict`: without the looks of pieces under an arrow)
+  const total = (kinds: number[], strict = false): number => {
+    const seen = (i: number) => !strict || !items[i].veiled;
     let e = 0;
-    for (let i = 0; i < n; i++) e += cost[i][kinds[i]] + (kinds[i] === K ? W.twin * twin[i] : 0);
+    for (let i = 0; i < n; i++) if (seen(i)) e += cost[i][kinds[i]] + (kinds[i] === K ? W.twin * twin[i] : 0);
     for (const side of sides) {
       const count = [0, 0, 0, 0, 0, 0], onColour = [0, 0];
       for (const i of side) {
@@ -192,17 +194,18 @@ export function labelPieces(items: Item[], refs: Ref[], legal: (types: PType[]) 
       // more than the starting material needs promotions, and every promotion costs a pawn
       const pieces = Math.max(0, count[N] - 2) + Math.max(0, count[B] - 2) + Math.max(0, count[R] - 2), queens = Math.max(0, count[Q] - 1);
       e += 20 * Math.max(0, count[P] - 8) + 10 * Math.max(0, pieces + queens - Math.max(0, 8 - count[P]));
-      e += habits * (W.extraPiece * pieces + W.extraQueen * queens + W.fewPawns * Math.max(0, 0.35 * side.length - count[P])
+      // (the fewer pieces are left, the more often there are no pawns)
+      e += habits * (W.extraPiece * pieces + W.extraQueen * queens + W.fewPawns * Math.min(1, n / 24) * Math.max(0, 0.35 * side.length - count[P])
         + W.bishops * (Math.max(0, onColour[0] - 1) + Math.max(0, onColour[1] - 1)));
     }
     for (let kind = 0; kind < 6; kind++) { // one kind, one shape
-      const mine = kinds.flatMap((k, i) => (k === kind ? [i] : []));
+      const mine = kinds.flatMap((k, i) => (k === kind && seen(i) ? [i] : []));
       let s = 0;
       for (let a = 0; a < mine.length; a++) for (let b = a + 1; b < mine.length; b++) s += Math.max(0, apart[mine[a]][mine[b]] - 0.1);
       if (mine.length > 1) e += ((kind === K ? W.kings : W.sameKind) * s * 2) / mine.length;
     }
     let bigger = 0; // pawns are the smallest pieces
-    for (let i = 0; i < n; i++) if (kinds[i] === P) for (let k = 0; k < n; k++) if (kinds[k] !== P) bigger += Math.max(0, L[i].area - L[k].area);
+    for (let i = 0; i < n; i++) if (kinds[i] === P && seen(i)) for (let k = 0; k < n; k++) if (kinds[k] !== P && seen(k)) bigger += Math.max(0, L[i].area - L[k].area);
     return e + (habits * W.pawnSize * bigger) / big.area;
   };
 
@@ -254,11 +257,13 @@ export function labelPieces(items: Item[], refs: Ref[], legal: (types: PType[]) 
   };
   for (const a of answers) if (a !== best) compare(a.kinds, a.c);
   neighbours(best.kinds, best.kings, (k) => compare(k, total(k)));
+  const known = items.some((it) => it.veiled) ? total(best.kinds, true) : best.c;
   for (const king of best.kings) for (let i = 0; i < n; i++) { // could another piece be the king?
-    if (i === king || items[i].color !== items[king].color) continue;
+    const veiled = items[i].veiled || items[king].veiled;
+    if (i === king || (items[i].color !== items[king].color && !veiled)) continue;
     for (const was of new Set([best.kinds[i], cost[king].indexOf(next(king))])) {
       const kinds = best.kinds.map((k, x) => (x === i ? K : x === king ? was : k));
-      compare(kinds, total(kinds));
+      compare(kinds, veiled ? best.c + total(kinds, true) - known : total(kinds));
     }
   }
   // the stranger the piece set, the more doubts we show
